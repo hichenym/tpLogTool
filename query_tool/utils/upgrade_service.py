@@ -32,7 +32,7 @@ def send_upgrade_command(
     if not current_token:
         return "failed", "缺少访问令牌"
 
-    session = SessionManager().get_session()
+    session = SessionManager().get_console_session(current_host, 'upgrade')
     url = f"https://{current_host}/api/seetong-siot-device/console/device/operate/sendCommand"
     headers = {
         "Content-Type": "application/json",

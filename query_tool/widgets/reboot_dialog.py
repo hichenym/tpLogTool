@@ -85,7 +85,7 @@ class RebootThread(QThread):
     def run(self):
         """执行重启"""
         try:
-            session = SessionManager().get_session()
+            session = SessionManager().get_console_session(self.host, 'reboot')
             
             url = f"https://{self.host}/api/seetong-siot-device/console/device/operate/sendCommand"
             

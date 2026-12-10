@@ -77,5 +77,14 @@ def build_connect_payload(
             "dev_id": device_credentials.dev_id,
             "protocol": device_credentials.protocol,
             "is_siot": device_credentials.is_siot,
+            "console_online": device_credentials.console_online,
         },
+    }
+
+
+def build_lookup_payload(sn, env, device_username, device_password, cloud_username, cloud_password):
+    return {
+        "action": "lookup_connect",
+        "lookup": {"sn": sn, "env": env, "username": device_username, "password": device_password},
+        "cloud": {"username": cloud_username, "password": cloud_password},
     }

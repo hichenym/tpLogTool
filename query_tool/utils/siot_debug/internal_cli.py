@@ -15,6 +15,10 @@ def dispatch_internal_command(argv: Sequence[str]) -> int | None:
         return None
 
     command = argv[0]
+    if command == "--device-query-runner":
+        from query_tool.utils.device_query_process import run_device_query
+
+        return run_device_query()
     if command == "--siot-subprocess-runner":
         from .subprocess_runner import main as subprocess_runner_main
 
@@ -92,17 +96,18 @@ def _run_prepare_helper(argv: Sequence[str]) -> int:
 
 
 def _run_probe_helper(argv: Sequence[str]) -> int:
-    if len(argv) != 2:
-        print(json.dumps({"probe_error": "invalid probe helper arguments"}, ensure_ascii=False))
+    if len(argv) != 1:
+        print(json.dumps({"probe_error": "探测参数无效"}), flush=True)
         return 210
 
     sdk_bin_dir = Path(argv[0])
     try:
-        probe = json.loads(argv[1])
-    except json.JSONDecodeError as exc:
-        print(json.dumps({"probe_error": f"invalid probe payload: {exc}"}, ensure_ascii=False))
+        probe = json.load(sys.stdin)
+    except (ValueError, OSError):
+        print(json.dumps({"probe_error": "探测参数无效"}), flush=True)
         return 210
 
+    _emit_probe_stage("load")
     sdk = _load_sdk_runtime(sdk_bin_dir)
     lib = sdk.lib
 
@@ -169,7 +174,7 @@ def _run_probe_helper(argv: Sequence[str]) -> int:
 
     handshake_event = threading.Event()
     status_event = threading.Event()
-    state = {"handshake": False, "status": None}
+    state = {"handshake": False, "handshake_error": None, "status": None}
 
     def on_event(conn, event, err_code, data_ptr, data_len, arg):
         if event == TPSIOT_CONN_HANDSHAKED:
@@ -177,6 +182,10 @@ def _run_probe_helper(argv: Sequence[str]) -> int:
             handshake_event.set()
             return
         if event in (TPSIOT_CONN_HANDSHAKED_FAILED, TPSIOT_CONN_CLOSED, TPSIOT_CONN_FAILED):
+            state["handshake_error"] = err_code
+            if state["handshake"] and not status_event.is_set():
+                state["status"] = {"probe_error": f"查询设备状态时 SIOT 信令断开（错误码 {err_code}）"}
+                status_event.set()
             handshake_event.set()
             return
         if event != TPSIOT_CONN_APP_RECEIVED_DATA or not data_ptr:
@@ -195,18 +204,19 @@ def _run_probe_helper(argv: Sequence[str]) -> int:
         try:
             payload = json.loads(raw.decode("utf-8"))
         except Exception:
-            payload = {"probe_error": "invalid status payload"}
+            payload = {"probe_error": "设备状态响应格式无效"}
         state["status"] = payload
         status_event.set()
 
     cb = TPSIOT_EventCallback(on_event)
     conn = None
     try:
+        _emit_probe_stage("startup")
         lib.TPSRTC_SetProperties(TPSRTC_PROPERTY_ENDPOINT, probe["client_id"].encode("utf-8"))
         lib.TPSRTC_SetProperties(TPSRTC_PROPERTY_LOGLEVEL, b"off")
         ret = lib.TPSRTC_Startup(None, None, None, 0, 0)
         if ret != 0:
-            print(json.dumps({"probe_error": f"TPSRTC_Startup failed: {ret}"}, ensure_ascii=False))
+            print(json.dumps({"probe_error": f"初始化 SIOT SDK 失败（错误码 {ret}）"}), flush=True)
             return 211
 
         lib.TPSIOT_SetProperties(TPSIOT_PROPERTY_ACCESS_ADDR, probe["access_node"].encode("utf-8"))
@@ -215,16 +225,21 @@ def _run_probe_helper(argv: Sequence[str]) -> int:
         lib.TPSIOT_SetProperties(TPSIOT_PROPERTY_TOKEN, probe["access_token"].encode("utf-8"))
         lib.TPSIOT_SetProperties(TPSIOT_PROPERTY_KEY_INDEX, str(probe["key_version"]).encode("utf-8"))
 
+        _emit_probe_stage("connect")
         conn = lib.TPSIOT_Connect(TPSIOT_ROLE_APP, TPSIOT_PROTOCOL_TCP, TPSIOT_TERMINAL_NORMAL, cb, None)
         if not conn:
-            print(json.dumps({"probe_error": "TPSIOT_Connect returned NULL"}, ensure_ascii=False))
+            print(json.dumps({"probe_error": "无法建立 SIOT 信令连接"}), flush=True)
             return 212
 
+        _emit_probe_stage("handshake")
         if not handshake_event.wait(15.0) or not state["handshake"]:
-            print(json.dumps({"probe_error": "signaling handshake failed"}, ensure_ascii=False))
+            error_code = state["handshake_error"]
+            message = "SIOT 信令握手超时" if error_code is None else f"SIOT 信令握手失败（错误码 {error_code}）"
+            print(json.dumps({"probe_error": message}), flush=True)
             return 213
 
-        lib.TPSIOT_AppSend(
+        _emit_probe_stage("query_send")
+        ret = lib.TPSIOT_AppSend(
             conn,
             TPSIOT_PROTOCOL_TCP,
             probe["sn"].encode("utf-8"),
@@ -235,20 +250,30 @@ def _run_probe_helper(argv: Sequence[str]) -> int:
             0,
             TPSIOT_FB_QUERY_DEVICE,
         )
-
-        if not status_event.wait(5.0) or state["status"] is None:
-            print(json.dumps({"probe_error": "query_dev timeout"}, ensure_ascii=False))
+        if ret != 0:
+            print(json.dumps({"probe_error": f"发送设备状态查询失败（错误码 {ret}）"}), flush=True)
             return 214
 
-        print(json.dumps(state["status"], ensure_ascii=False))
+        _emit_probe_stage("query_wait")
+        if not status_event.wait(5.0) or state["status"] is None:
+            print(json.dumps({"probe_error": "等待设备状态响应超时"}), flush=True)
+            return 214
+
+        print(json.dumps(state["status"]), flush=True)
         return 0
     finally:
         if conn:
             try:
+                _emit_probe_stage("close")
                 lib.TPSIOT_Close(conn)
             except Exception:
                 pass
         try:
+            _emit_probe_stage("cleanup")
             lib.TPSRTC_Cleanup()
         except Exception:
             pass
+
+
+def _emit_probe_stage(stage: str) -> None:
+    print(json.dumps({"probe_stage": stage}), flush=True)

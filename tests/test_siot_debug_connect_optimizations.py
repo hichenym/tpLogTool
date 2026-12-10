@@ -1,7 +1,12 @@
 import importlib.util
+import ctypes
+import json
+import subprocess
 import sys
+import tempfile
 import types
 import unittest
+from ctypes import wintypes
 from pathlib import Path
 from unittest import mock
 
@@ -83,6 +88,7 @@ connect_payload = _load_module(
     "query_tool/utils/siot_debug/connect_payload.py",
 )
 session = _load_module("query_tool.utils.siot_debug.session", "query_tool/utils/siot_debug/session.py")
+p2p_session = _load_module("query_tool.utils.siot_debug.p2p_session", "query_tool/utils/siot_debug/p2p_session.py")
 service = _load_module("query_tool.utils.siot_debug.service", "query_tool/utils/siot_debug/service.py")
 subprocess_runner = _load_module(
     "query_tool.utils.siot_debug.subprocess_runner",
@@ -115,6 +121,9 @@ class _FakeQuery:
     def get_cloud_password(self, dev_id):
         return "cloud-password"
 
+    def query_device_online_state(self, sn, dev_id=None):
+        return None
+
     def get_device_header(self, dev_sn):
         raise AssertionError("model fallback should not request device header")
 
@@ -131,41 +140,6 @@ class _NonSiotQuery(_FakeQuery):
 
     def query_device_online_state(self, sn, dev_id=None):
         return self.online_state
-
-
-class _DummyProcess:
-    stdin = None
-    stdout = None
-
-    def poll(self):
-        return None
-
-
-class _DummyThread:
-    def __init__(self):
-        self.started = False
-        self.joined = False
-
-    def start(self):
-        self.started = True
-
-    def join(self):
-        self.joined = True
-
-
-class _DummyPrefetcher:
-    def __init__(self, credentials):
-        self.credentials = credentials
-        self.started = False
-        self.calls = []
-
-    def start(self):
-        self.started = True
-        return self
-
-    def get(self, *, require=False):
-        self.calls.append(require)
-        return self.credentials
 
 
 class _FakeConnectSession:
@@ -236,6 +210,67 @@ class SiotDebugConnectOptimizationTests(unittest.TestCase):
         self.assertEqual("cloud-password", credentials.password)
         self.assertEqual("", context["model"])
 
+    def test_cached_siot_credentials_recheck_console_online_state_on_relogin(self):
+        query = _FakeQuery()
+        query.query_device_online_state = mock.Mock(side_effect=[True, False])
+        query.get_cloud_password = mock.Mock(return_value="cloud-password")
+        with mock.patch.object(service, "get_shared_device_query", return_value=query):
+            first, _ = service.resolve_device_credentials("SN001", "pro", "user", "password")
+            second, context = service.resolve_device_credentials("SN001", "pro", "user", "password")
+        self.assertIs(True, first.console_online)
+        self.assertIs(False, second.console_online)
+        self.assertIs(False, context["online_state"])
+        self.assertEqual([mock.call("SN001", dev_id="DEV001")] * 2, query.query_device_online_state.call_args_list)
+        query.get_cloud_password.assert_called_once_with("DEV001")
+
+    def test_offline_console_overrides_provisional_siot_online_on_connect(self):
+        with mock.patch.object(session, "SdkLibraries"):
+            device_session = session.DeviceSession("cloud-user", "cloud-password")
+        device = DeviceCredentials("SN001", "device", "password", console_online=False)
+        device_session._load_cloud_credentials_for_connect = mock.Mock()
+        device_session._probe_device_status_via_siot_helper = mock.Mock(return_value={"online": 1})
+        device_session._connect_signaling = mock.Mock()
+        messages = []
+        with self.assertRaisesRegex(session.SiotError, "不在线"):
+            device_session.connect(device, messages.append)
+        device_session._connect_signaling.assert_not_called()
+        device_session._load_cloud_credentials_for_connect.assert_called_once_with(False)
+        self.assertIn("不在线", messages[-1])
+
+    def test_sleeping_4g_device_can_still_be_woken_when_console_is_offline(self):
+        with mock.patch.object(session, "SdkLibraries"):
+            device_session = session.DeviceSession("cloud-user", "cloud-password")
+        device = DeviceCredentials("SN001", "device", "password", console_online=False)
+        device_session._load_cloud_credentials_for_connect = mock.Mock()
+        device_session._probe_device_status_via_siot_helper = mock.Mock(return_value={"online": 0, "online4g": 1})
+        device_session._prepare_device_via_siot_helper = mock.Mock()
+        device_session._connect_signaling = mock.Mock()
+        device_session._query_device = mock.Mock()
+        device_session._authenticate_via_signaling = mock.Mock()
+        device_session._connect_peer = mock.Mock()
+        device_session._start_heartbeat_loop = mock.Mock()
+        messages = []
+        device_session.connect(device, messages.append)
+        device_session._prepare_device_via_siot_helper.assert_called_once()
+        device_session._connect_peer.assert_called_once()
+        self.assertTrue(any("休眠" in message for message in messages))
+        self.assertFalse(any("已在线" in message for message in messages))
+
+    def test_authentication_does_not_hide_a_signaling_unreachable_reply(self):
+        with mock.patch.object(session, "SdkLibraries"):
+            device_session = session.DeviceSession("cloud-user", "cloud-password")
+        device_session.device = DeviceCredentials("SN001", "device", "password")
+        device_session._siot_conn = 1
+        reply = session.TPSIOT_DeviceMessage()
+        reply.deviceSN = b"SN001"
+        reply.feedbackCode = session.TPSIOT_FB_UNREACHABLE_DEVICE
+        device_session._on_siot_event(
+            None, session.TPSIOT_CONN_APP_RECEIVED_DATA, 0, ctypes.addressof(reply), ctypes.sizeof(reply), None
+        )
+        with self.assertRaisesRegex(session.SiotError, "不在线"):
+            device_session._authenticate_via_signaling()
+        device_session.lib.TPSIOT_AppSend.assert_not_called()
+
     def test_online_non_siot_device_uses_p2p_then_tpsrtc_strategy(self):
         with mock.patch.object(service, "get_shared_device_query", return_value=_NonSiotQuery(True)):
             credentials, context = service.resolve_device_credentials("SN001", "prod", "user", "pass")
@@ -253,46 +288,70 @@ class SiotDebugConnectOptimizationTests(unittest.TestCase):
                 self.assertEqual("p2p", credentials.protocol)
                 self.assertIs(online_state, context["online_state"])
 
-    def test_connect_with_accounts_passes_prefetched_cloud_credentials_to_subprocess(self):
+    def test_connect_with_accounts_moves_device_lookup_into_owned_process(self):
         worker = service.SiotDebugWorker()
-        prefetched = CloudCredentials(
-            client_id="cid",
-            access_node="access-node",
-            access_jwt_token="access-token",
-            relay_jwt_token="relay-token",
-            relay_nodes="relay-a:0",
-            vip_relay_nodes="vip-a:0",
-            jwt_key_version=7,
-        )
-        reader_thread = _DummyThread()
+        process = mock.Mock()
+        with mock.patch.object(service, "SessionProcess", return_value=process):
+            with mock.patch.object(service, "resolve_device_credentials") as lookup:
+                worker.connect_with_accounts("SN001", "pro", "user", "pass", "cloud-user", "cloud-pass")
+        lookup.assert_not_called()
+        payload = process.send.call_args.args[0]
+        self.assertEqual("lookup_connect", payload["action"])
+        self.assertEqual("SN001", payload["lookup"]["sn"])
+        self.assertEqual("cloud-user", payload["cloud"]["username"])
+        process.start_reader.assert_called_once_with(worker._read_process_output)
 
-        worker._send_to_process = mock.Mock()
-        worker._close_process = mock.Mock()
-        worker._is_connect_cancelled = mock.Mock(return_value=False)
+    @unittest.skipUnless(sys.platform == "win32", "Windows job object test")
+    def test_stop_joins_the_process_tree_and_removes_incomplete_download(self):
+        from query_tool.utils.siot_debug import session_process
 
-        credentials = DeviceCredentials(
-            sn="SN001",
-            username="admin",
-            password="device-password",
-            dev_id="DEV001",
-            is_siot=True,
-            protocol="siot",
-        )
-        context = {"sn": "SN001", "protocol": "siot", "is_siot": True, "model": ""}
+        child_code = """
+import json
+import subprocess
+import sys
+import time
 
-        prefetcher = _DummyPrefetcher(prefetched)
-        with mock.patch.object(service, "CloudCredentialPrefetcher", return_value=prefetcher):
-            with mock.patch.object(service, "resolve_device_credentials", return_value=(credentials, context)):
-                with mock.patch.object(service.subprocess, "Popen", return_value=_DummyProcess()):
-                    with mock.patch.object(service.threading, "Thread", return_value=reader_thread):
-                        worker.connect_with_accounts("SN001", "prod", "user", "pass", "cloud-user", "cloud-pass")
-
-        payload = worker._send_to_process.call_args.args[0]
-        self.assertTrue(prefetcher.started)
-        self.assertEqual([True], prefetcher.calls)
-        self.assertEqual("cid", payload["cloud"]["credentials"]["client_id"])
-        self.assertEqual("access-node", payload["cloud"]["credentials"]["access_node"])
-        self.assertEqual("SN001", payload["device"]["sn"])
+path = json.loads(sys.stdin.buffer.readline())["part"]
+child = '''
+import sys, time
+with open(sys.argv[1], "wb") as part:
+    part.write(b"partial")
+    part.flush()
+    print("ready", flush=True)
+    time.sleep(10)
+'''
+helper = subprocess.Popen([sys.executable, "-c", child, path], stdout=subprocess.PIPE)
+if helper.stdout.readline().strip() == b"ready":
+    print(helper.pid, flush=True)
+time.sleep(10)
+"""
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(
+            session_process, "build_internal_command", return_value=[sys.executable, "-c", child_code]
+        ):
+            process = session_process.SessionProcess()
+            handle = None
+            staging = Path(process.staging_directory(root))
+            try:
+                process.send({"part": str(staging / "config.part")})
+                pid = int(process.stdout.readline())
+                handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+                self.assertTrue(handle)
+                self.assertEqual(258, kernel.WaitForSingleObject(handle, 0))  # WAIT_TIMEOUT
+                self.assertTrue((staging / "config.part").is_file())
+                process.stop()
+                process.close()
+                self.assertIsNotNone(process.poll())
+                self.assertEqual(0, kernel.WaitForSingleObject(handle, 0))  # WAIT_OBJECT_0
+                self.assertFalse(staging.exists())
+            finally:
+                process.close()
+                if handle:
+                    kernel.CloseHandle(handle)
 
     def test_device_session_prefetched_credentials_and_query_wait_timeout(self):
         prefetched = CloudCredentials(
@@ -324,6 +383,30 @@ class SiotDebugConnectOptimizationTests(unittest.TestCase):
         device_session._gateway_id = "gw-1"
         self.assertEqual(0.0, session.DeviceSession._query_device_wait_timeout(device_session))
 
+    def test_probe_timeout_reports_stage_and_sends_token_only_on_stdin(self):
+        device_session = object.__new__(session.DeviceSession)
+        device_session.device = DeviceCredentials(sn="SN001", username="", password="")
+        credentials = CloudCredentials(
+            client_id="cid",
+            access_node="access-node",
+            access_jwt_token="probe-token-test",
+            relay_jwt_token="relay-token",
+            relay_nodes="",
+            vip_relay_nodes="",
+            jwt_key_version=3,
+        )
+
+        def timeout_after_query(command, *, input, stdout, **kwargs):
+            self.assertNotIn(credentials.access_jwt_token, " ".join(command))
+            self.assertEqual(credentials.access_jwt_token, json.loads(input)["access_token"])
+            stdout.write(b'{"probe_stage":"handshake"}\n{"probe_stage":"query_wait"}\n')
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+        with mock.patch.object(session.subprocess, "run", side_effect=timeout_after_query):
+            with self.assertRaisesRegex(session.SiotError, "设备状态探测超时（等待设备状态响应，40 秒）") as error:
+                device_session._probe_device_status_via_siot_helper(credentials)
+        self.assertNotIn(credentials.access_jwt_token, str(error.exception))
+
     def test_connect_with_retries_treats_empty_start_result_as_soft_success_without_retry(self):
         fake_session = _FakeConnectSession()
         credentials = DeviceCredentials(
@@ -340,6 +423,105 @@ class SiotDebugConnectOptimizationTests(unittest.TestCase):
         self.assertIs(fake_session, returned)
         self.assertEqual(1, fake_session.connect_calls)
         self.assertEqual(1, fake_session.execute_calls)
+
+    def test_tpsrtc_disconnect_invalidates_auth_and_stops_heartbeat(self):
+        with mock.patch.object(session, "SdkLibraries"):
+            device_session = session.DeviceSession("cloud-user", "cloud-pass")
+        device_session.device = mock.Mock()
+        device_session.cloud_credentials = mock.Mock()
+        device_session._signal_connected = True
+        device_session._authenticated = True
+        device_session._peer_connected = True
+        waiter = session._CommandWaiter(command="syscmd date", command_kind="system_log")
+        device_session._active_waiter = waiter
+
+        device_session._on_peer_event(None, session.TPSRTC_PEER_EVENT_DATA_CHANNEL_CLOSED, 0, None, 0, None)
+
+        self.assertTrue(device_session.connection_lost.is_set())
+        self.assertFalse(device_session._authenticated)
+        self.assertTrue(waiter.event.is_set())
+        self.assertFalse(waiter.build_result().success)
+        device_session._heartbeat_loop()
+        with self.assertRaisesRegex(session.SiotError, "请重新登录"):
+            device_session.execute_command("syscmd date")
+        self.assertEqual([], device_session.lib.mock_calls)
+
+    def test_p2p_disconnect_stays_disconnected_after_late_login_callback(self):
+        with mock.patch.object(p2p_session, "P2PLibraries"):
+            device_session = p2p_session.P2PDeviceSession()
+        device_session.device = mock.Mock()
+        device_session._target_id = "DEV001"
+        device_session._connected = True
+
+        device_session._on_message(p2p_session.TPS_MSG_NOTIFY_P2P_TCP_TIMEOUT, None, 0, None, 0)
+        device_session._on_message(p2p_session.TPS_MSG_P2P_CONNECT_OK, None, 0, None, 0)
+
+        self.assertTrue(device_session.connection_lost.is_set())
+        self.assertFalse(device_session._connected)
+        with self.assertRaisesRegex(p2p_session.SiotError, "请重新登录"):
+            device_session.execute_command("syscmd date", 1000)
+        device_session.lib.FC_Login.assert_not_called()
+
+    def test_command_interrupted_by_disconnect_is_reported_as_failed(self):
+        device_session = mock.Mock()
+        device_session.connection_lost.is_set.return_value = True
+        device_session.execute_command.return_value = CommandResult(
+            command="syscmd date",
+            command_kind="system_log",
+            success=False,
+            display_text="设备信令连接已断开",
+        )
+
+        with mock.patch.object(subprocess_runner, "_emit") as emit:
+            subprocess_runner._handle_command(device_session, {"command": "syscmd date"})
+
+        self.assertEqual(
+            [mock.call("command_failed", message="设备信令连接已断开"), mock.call("command_finished")],
+            emit.call_args_list,
+        )
+
+    def test_idle_runner_reports_disconnect_and_exits_with_stdin_open(self):
+        child_code = """
+import sys
+import threading
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, "tests")
+from test_siot_debug_connect_optimizations import subprocess_runner
+
+loss = threading.Event()
+session = SimpleNamespace(connection_lost=loss, close=lambda: print("session-closed", flush=True))
+emit = subprocess_runner._emit
+
+def emit_and_disconnect(event, **payload):
+    emit(event, **payload)
+    if event == "connected":
+        threading.Timer(0.05, loss.set).start()
+
+with patch.object(subprocess_runner, "_connect_with_protocol_fallback", return_value=(session, "p2p", "")):
+    with patch.object(subprocess_runner, "_emit", side_effect=emit_and_disconnect):
+        raise SystemExit(subprocess_runner.main())
+"""
+        with subprocess.Popen(
+            [sys.executable, "-X", "utf8", "-c", child_code],
+            cwd=REPO_ROOT,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        ) as process:
+            try:
+                process.stdin.write(b'{"action":"connect"}\n')
+                process.stdin.flush()
+                self.assertEqual(0, process.wait(timeout=5))
+                lines = process.stdout.read().decode("utf-8").splitlines()
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        self.assertEqual("session-closed", lines[-1])
+        events = [json.loads(line) for line in lines[:-1]]
+        self.assertEqual(["connected", "disconnected"], [event["event"] for event in events])
+        self.assertEqual("连接已断开，请重新登录", events[-1]["message"])
 
 
 if __name__ == "__main__":

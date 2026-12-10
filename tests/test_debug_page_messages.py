@@ -80,6 +80,26 @@ class DebugPageMessageTests(unittest.TestCase):
 
         page.append_output.assert_called_once_with("连接成功 0C2811E3A2983A9C")
 
+    def test_unexpected_disconnect_shows_exact_message_and_returns_to_login(self):
+        page = MagicMock()
+        page.connected = True
+        page.command_running = True
+        page.current_context = {"sn": "SN001", "model": "model"}
+        page.pending_target_sn = ""
+        page._schedule_pending_connect.side_effect = lambda: DebugPage._schedule_pending_connect(page)
+
+        DebugPage.on_disconnected(page, "连接已断开，请重新登录")
+
+        self.assertFalse(page.connected)
+        self.assertFalse(page.command_running)
+        self.assertEqual({}, page.current_context)
+        page.sn_input.setEnabled.assert_called_once_with(True)
+        page.console_edit.set_input_enabled.assert_called_once_with(False)
+        page.update_connect_button.assert_called_once_with()
+        page._start_pending_connect.assert_not_called()
+        page.append_output.assert_called_once_with("连接已断开，请重新登录")
+        page.show_info.assert_called_once_with("连接已断开，请重新登录")
+
 
 if __name__ == "__main__":
     unittest.main()

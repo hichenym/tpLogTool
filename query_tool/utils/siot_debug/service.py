@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import locale
 import re
-import subprocess
 import threading
 import time
 import hashlib
@@ -11,19 +10,27 @@ from typing import Dict, Tuple
 
 from PyQt5.QtCore import QObject, pyqtSignal, pyqtSlot
 
-from query_tool.utils.internal_launch import build_internal_command
 from query_tool.utils.logger import logger
 from query_tool.utils.runtime_credential_cache import get_shared_device_query
 
-from .connect_payload import CloudCredentialPrefetcher, build_connect_payload
-from .config import DEFAULT_COMMAND_TIMEOUT_MS, DEVICE_USERNAME
+from .command_catalog import is_getsystemcfg_command
+from .connect_payload import build_lookup_payload
+from .config import DEFAULT_COMMAND_TIMEOUT_MS, DEVICE_USERNAME, SESSION_DISCONNECTED_MESSAGE
 from .models import DeviceCredentials
 from .session import fetch_cloud_credentials
+from .session_process import SessionProcess
 
 ANSI_ESCAPE_RE = re.compile(r"\x1B\[[0-?]*[ -/]*[@-~]")
 _DEVICE_CONTEXT_CACHE = {}
 _DEVICE_CONTEXT_CACHE_LOCK = threading.RLock()
 _DEVICE_CONTEXT_CACHE_TTL_S = 5 * 60
+
+
+def clear_device_context_cache(env: str) -> None:
+    with _DEVICE_CONTEXT_CACHE_LOCK:
+        for key, entry in list(_DEVICE_CONTEXT_CACHE.items()):
+            if entry["context"]["env"] == env:
+                del _DEVICE_CONTEXT_CACHE[key]
 
 
 def _is_wakeup_failed_message(message: str) -> bool:
@@ -61,11 +68,33 @@ def validate_seetong_login(username: str, password: str, env: str = 'pro') -> Tu
         return False, str(exc)
 
 
+def _read_device_online_state(query, sn, dev_id):
+    try:
+        return query.query_device_online_state(sn, dev_id=dev_id)
+    except Exception as exc:
+        logger.warning("查询设备在线状态失败 %s: %s", sn, exc)
+        return None
+
+
+def _credentials_from_context(context):
+    return DeviceCredentials(
+        sn=context["sn"],
+        username=DEVICE_USERNAME,
+        password=context["device_password"],
+        dev_id=context["dev_id"],
+        is_siot=context["is_siot"],
+        protocol=context["protocol"],
+        env=context["env"],
+        console_online=context["online_state"] if context["is_siot"] is True else None,
+    )
+
+
 def resolve_device_credentials(sn: str, env: str, username: str, password: str) -> Tuple[DeviceCredentials, Dict[str, object]]:
     """通过设备查询接口按 SN 获取设备密码，并组装调试连接所需凭据。"""
     password_digest = hashlib.sha256((password or "").encode("utf-8")).hexdigest()
     cache_key = f"{env}|{username}|{password_digest}|{sn.strip().upper()}"
     now = time.time()
+    cached_context = None
     with _DEVICE_CONTEXT_CACHE_LOCK:
         entry = _DEVICE_CONTEXT_CACHE.get(cache_key)
         if (
@@ -73,23 +102,17 @@ def resolve_device_credentials(sn: str, env: str, username: str, password: str) 
             and entry["context"].get("is_siot") is not False
             and (now - entry["created_at"]) < _DEVICE_CONTEXT_CACHE_TTL_S
         ):
-            context = dict(entry["context"])
-            return (
-                DeviceCredentials(
-                    sn=context["sn"],
-                    username=DEVICE_USERNAME,
-                    password=context["device_password"],
-                    dev_id=context.get("dev_id", ""),
-                    is_siot=context.get("is_siot"),
-                    protocol=context.get("protocol", "auto"),
-                    env=env,
-                ),
-                context,
-            )
+            cached_context = dict(entry["context"])
 
     query = get_shared_device_query(env, username, password)
     if query.init_error:
         raise RuntimeError(query.init_error)
+    if cached_context is not None:
+        cached_context["online_state"] = (
+            _read_device_online_state(query, cached_context["sn"], cached_context["dev_id"])
+            if cached_context["is_siot"] is True else None
+        )
+        return _credentials_from_context(cached_context), cached_context
 
     response = query.get_device_info(dev_sn=sn)
     records = response.get("data", {}).get("records", [])
@@ -100,14 +123,10 @@ def resolve_device_credentials(sn: str, env: str, username: str, password: str) 
     dev_id = str(record.get("devId") or "").strip()
     real_sn = str(record.get("devSN") or sn).strip()
     is_siot = query.is_siot_platform_device(dev_id=dev_id, sn=real_sn)
-    online_state = None
+    online_state = _read_device_online_state(query, real_sn, dev_id) if is_siot is not None else None
     if is_siot is True:
         protocol = "siot"
     elif is_siot is False:
-        try:
-            online_state = query.query_device_online_state(real_sn, dev_id=dev_id)
-        except Exception as exc:
-            logger.warning("查询非SIOT设备在线状态失败 %s: %s", real_sn, exc)
         protocol = "p2p_then_siot" if online_state is True else "p2p"
     else:
         protocol = "auto"
@@ -137,22 +156,11 @@ def resolve_device_credentials(sn: str, env: str, username: str, password: str) 
     with _DEVICE_CONTEXT_CACHE_LOCK:
         if is_siot is not False:
             _DEVICE_CONTEXT_CACHE[cache_key] = {
-                "context": dict(context),
+                "context": {key: value for key, value in context.items() if key != "online_state"},
                 "created_at": now,
             }
 
-    return (
-        DeviceCredentials(
-            sn=real_sn,
-            username=DEVICE_USERNAME,
-            password=device_password,
-            dev_id=dev_id,
-            is_siot=is_siot,
-            protocol=protocol,
-            env=env,
-        ),
-        context,
-    )
+    return _credentials_from_context(context), context
 
 
 class SiotDebugWorker(QObject):
@@ -162,6 +170,7 @@ class SiotDebugWorker(QObject):
     connected = pyqtSignal(dict)
     disconnected = pyqtSignal(str)
     connect_failed = pyqtSignal(str)
+    connect_cancelled = pyqtSignal()
     command_output = pyqtSignal(str)
     stream_log_output = pyqtSignal(str)
     command_progress = pyqtSignal(str, str)
@@ -171,11 +180,11 @@ class SiotDebugWorker(QObject):
     def __init__(self):
         super().__init__()
         self._process = None
-        self._reader_thread = None
+        self._process_lock = threading.Lock()
         self._context = {}
         self._connected = False
-        self._closing = False
-        self._pending_context = None
+        self._command_active = False
+        self._exit_message = ""
         self._cancel_connect_event = threading.Event()
 
     @pyqtSlot(str, str, str, str, str, str)
@@ -189,72 +198,28 @@ class SiotDebugWorker(QObject):
         seetong_password: str,
     ):
         try:
-            self._cancel_connect_event.clear()
             self._close_process(wait=True)
-            if self._is_connect_cancelled():
-                return
-            self.status_message.emit("正在查询设备密码...")
-            credentials, context = resolve_device_credentials(sn, env, device_username, device_password)
-            if self._is_connect_cancelled():
-                return
-            protocol = str(context.get("protocol") or "auto").strip().lower()
-            if context.get("is_siot") is True:
-                self.status_message.emit("查询到SIOT设备")
-            elif context.get("is_siot") is False:
-                self.status_message.emit("查询到非SIOT设备")
-            if protocol == "siot" and (not seetong_username.strip() or not seetong_password.strip()):
-                from query_tool.utils.environment import environment_label
-                raise RuntimeError(f"当前设备为SIOT设备，请先在设置中配置{environment_label(env)}Seetong账号")
-            prefetched_cloud_credentials = None
-            if protocol in {"siot", "auto"}:
-                prefetcher = CloudCredentialPrefetcher(seetong_username, seetong_password, env=env).start()
-                prefetched_cloud_credentials = prefetcher.get(require=protocol == "siot")
-            self.status_message.emit(f"已获取设备密码，目标设备: {context['sn']}")
-
-            process = subprocess.Popen(
-                build_internal_command("--siot-subprocess-runner"),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=False,  # 使用二进制模式，避免自动解码问题
-                bufsize=1,
-            )
-
-            self._process = process
-            self._connected = False
-            self._closing = False
-            self._pending_context = context
-
-            if self._is_connect_cancelled():
-                self._close_process(wait=False)
-                return
-
-            self._reader_thread = threading.Thread(
-                target=self._read_process_output,
-                name="siot-debug-reader",
-                daemon=True,
-            )
-            self._reader_thread.start()
-
-            if self._is_connect_cancelled():
-                self._close_process(wait=False)
-                return
-
-            self._send_to_process(
-                build_connect_payload(
-                    device_credentials=credentials,
-                    cloud_username=seetong_username,
-                    cloud_password=seetong_password,
-                    prefetched_cloud_credentials=prefetched_cloud_credentials,
-                )
-            )
+            with self._process_lock:
+                if self._is_connect_cancelled():
+                    self.connect_cancelled.emit()
+                    return
+                process = SessionProcess()
+                self._process = process
+                self._exit_message = ""
+            process.send(build_lookup_payload(
+                sn, env, device_username, device_password, seetong_username, seetong_password,
+            ))
+            process.start_reader(self._read_process_output)
         except Exception as exc:
+            self._close_process(wait=False)
             if self._is_connect_cancelled():
-                self._close_process(wait=False)
+                self.connect_cancelled.emit()
                 return
             logger.error(f"连接调试设备失败: {exc}")
-            self._close_process(wait=True)
             self.connect_failed.emit(_normalize_user_message(str(exc)))
+
+    def prepare_connect(self):
+        self._cancel_connect_event.clear()
 
     @pyqtSlot(str, int, str)
     def execute_command(self, command: str, timeout_ms: int = DEFAULT_COMMAND_TIMEOUT_MS, download_root: str = ""):
@@ -263,50 +228,48 @@ class SiotDebugWorker(QObject):
             self.command_finished.emit()
             return
 
-        if self._process is None or self._process.poll() is not None or not self._connected:
+        process = self._process
+        if process is None or process.poll() is not None or not self._connected:
             self.command_failed.emit("设备尚未连接，请先登录。")
             self.command_finished.emit()
             return
 
         try:
-            self._send_to_process(
+            staging_dir = process.staging_directory(download_root) if download_root and is_getsystemcfg_command(command) else ""
+            self._command_active = True
+            process.send(
                 {
                     "action": "command",
                     "command": command,
                     "timeout_ms": timeout_ms,
                     "download_root": download_root or "",
+                    "staging_dir": staging_dir,
                 }
             )
         except Exception as exc:
+            self._command_active = False
             logger.error(f"发送调试命令失败: {exc}")
             self.command_failed.emit(str(exc))
             self.command_finished.emit()
 
     @pyqtSlot()
     def disconnect_device(self):
-        if self._process is None or self._process.poll() is not None:
-            self._connected = False
-            self.disconnected.emit("连接已断开")
-            return
-
-        self._close_process(wait=False)
-        self._connected = False
+        self._close_process(wait=not self._command_active)
         self.disconnected.emit("连接已断开")
 
     @pyqtSlot()
     def shutdown(self):
+        self._cancel_connect_event.set()
         self._close_process(wait=False)
 
     def cancel_pending_connect(self):
         self._cancel_connect_event.set()
-        if not self._connected:
-            self._close_process(wait=False)
+        with self._process_lock:
+            process = self._process
+        if process is not None:
+            process.stop()
 
-    def _read_process_output(self):
-        process = self._process
-        if process is None or process.stdout is None:
-            return
-
+    def _read_process_output(self, process):
         try:
             # 获取系统默认编码，用于正确读取子进程输出
             encoding = locale.getpreferredencoding(False)
@@ -325,41 +288,34 @@ class SiotDebugWorker(QObject):
                     continue
                 if self._should_ignore_output_line(line):
                     continue
-                self._handle_process_line(line)
+                if self._handle_process_line(process, line):
+                    break
         except Exception as exc:
             logger.error(f"读取调试子进程输出失败: {exc}")
         finally:
-            if process is not self._process:
-                return
-
-            return_code = None
-            if process is not None:
-                try:
-                    return_code = process.poll()
-                except Exception:
-                    return_code = None
-
-            self._process = None
-
-            was_connected = self._connected
-            closing = self._closing
-            self._connected = False
-            self._context = {}
-            self._pending_context = None
-
+            with self._process_lock:
+                if process is not self._process:
+                    return
+                was_connected, message = self._connected, self._exit_message
+                self._process = None
+                self._connected = False
+                self._command_active = False
+                self._context = {}
+            try:
+                process.close(grace=1)
+            except Exception as exc:
+                logger.warning(f"回收调试进程失败: {exc}")
             if self._is_connect_cancelled():
+                self.connect_cancelled.emit()
                 return
-
-            if closing:
-                self._closing = False
-                return
-
             if was_connected:
-                self.disconnected.emit("连接已断开")
-            elif return_code not in (0, None):
-                self.connect_failed.emit("failed to connect signaling server")
+                self.disconnected.emit(message or SESSION_DISCONNECTED_MESSAGE)
+            else:
+                self.connect_failed.emit(message or "连接进程已退出")
 
-    def _handle_process_line(self, line: str):
+    def _handle_process_line(self, process, line: str):
+        if process is not self._process:
+            return
         line = self._sanitize_output_line(line)
         if not line or self._should_ignore_output_line(line):
             return
@@ -376,12 +332,10 @@ class SiotDebugWorker(QObject):
         raw_message = str(payload.get("message") or "")
         message = _normalize_user_message(raw_message)
 
-        if self._is_connect_cancelled() and not self._connected:
-            if event == "connected":
-                self._close_process(wait=False)
+        if self._is_connect_cancelled():
             return
 
-        if event == "status":
+        if event in ("status", "lookup_done"):
             self.status_message.emit(_normalize_user_message(raw_message))
             return
 
@@ -401,12 +355,13 @@ class SiotDebugWorker(QObject):
             return
 
         if event == "command_finished":
+            self._command_active = False
             self.command_finished.emit()
             return
 
         if event == "connected":
             self._connected = True
-            self._context = dict(self._pending_context or {})
+            self._context = dict(payload.get("context") or {})
             protocol = str(payload.get("protocol") or "").strip().lower()
             if protocol:
                 self._context["connected_protocol"] = "tpsrtc" if protocol == "siot" else protocol
@@ -414,19 +369,11 @@ class SiotDebugWorker(QObject):
             if fallback_from:
                 self._context["fallback_from"] = "tpsrtc" if fallback_from == "siot" else fallback_from
             self.connected.emit(self._context)
-            self._closing = False
             return
 
-        if event == "connect_failed":
-            self._connected = False
-            self.connect_failed.emit(message)
-            self._close_process(wait=False)
-            return
-
-        if event == "disconnected":
-            self._connected = False
-            self.disconnected.emit(message or "连接已断开")
-            self._close_process(wait=False)
+        if event in ("connect_failed", "disconnected"):
+            self._exit_message = message
+            return True
 
     def _is_connect_cancelled(self) -> bool:
         return self._cancel_connect_event.is_set()
@@ -445,43 +392,18 @@ class SiotDebugWorker(QObject):
             return True
         return False
 
-    def _send_to_process(self, payload: dict):
-        if self._process is None or self._process.stdin is None:
-            raise RuntimeError("调试会话未启动")
-        # 将 JSON 字符串编码为字节后写入
-        data = (json.dumps(payload, ensure_ascii=False) + "\n").encode('utf-8')
-        self._process.stdin.write(data)
-        self._process.stdin.flush()
-
     def _close_process(self, wait: bool):
-        process = self._process
-        self._process = None
-        self._connected = False
-        self._pending_context = None
-        self._context = {}
-
+        with self._process_lock:
+            process, self._process = self._process, None
+            was_connected, self._connected = self._connected, False
+            self._command_active = False
+            self._context = {}
         if process is None:
-            self._closing = False
             return
-
-        self._closing = True
-
         try:
-            if process.stdin:
-                try:
-                    process.stdin.close()
-                except Exception:
-                    pass
-
-            if wait:
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-            else:
-                if process.poll() is None:
-                    process.kill()
-        except Exception as exc:
-            logger.warning(f"关闭调试子进程失败: {exc}")
+            if wait and was_connected and process.poll() is None:
+                process.send({"action": "disconnect"})
+        except (OSError, RuntimeError):
+            wait = False
         finally:
-            self._closing = False
+            process.close(grace=2 if wait and was_connected else 0)

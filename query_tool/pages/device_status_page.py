@@ -20,7 +20,7 @@ from query_tool.utils import (
 )
 from query_tool.utils.theme_manager import t, theme_manager
 from query_tool.utils.runtime_credential_cache import get_shared_device_query
-from query_tool.utils.workers import QueryThread, WakeThread, PhoneQueryThread
+from query_tool.utils.workers import WakeThread
 from query_tool.widgets import PlainTextEdit, ClickableLineEdit, show_question_box, prompt_configure_account
 
 
@@ -49,6 +49,14 @@ class DeviceStatusPage(BasePage):
         # 管理器
         self.btn_manager = ButtonManager()
         self.thread_mgr = ThreadManager()
+        from query_tool.utils.device_query_process import DeviceQueryProcess
+
+        self._lookup_process = DeviceQueryProcess(self)
+        self._lookup_process.result_event.connect(self._on_lookup_event)
+        self._lookup_process.query_finished.connect(self._on_lookup_finished)
+        self._lookup_kind = None
+        self._lookup_cancelled = False
+        self._lookup_outcome = None
         
         # 线程数设置
         self.thread_count = 40  # 默认线程数改为 40
@@ -1097,6 +1105,11 @@ class DeviceStatusPage(BasePage):
     
     def on_query(self):
         """查询按钮点击"""
+        if self._lookup_kind is not None:
+            if self._lookup_kind == "device":
+                self._cancel_lookup()
+            return
+
         sn_text = self.sn_input.toPlainText().strip()
         id_text = self.id_input.toPlainText().strip()
         
@@ -1137,49 +1150,96 @@ class DeviceStatusPage(BasePage):
                 self.query_input_type = None
                 self.query_input_list = []
         
-        # 清空当前数据和筛选条件
+        self._reset_query_results(len(sn_list) + len(id_list))
+        self._start_lookup("device", sn_list=sn_list, id_list=id_list, env=env, username=username, password=password)
+
+    def _reset_query_results(self, total=0):
         self.result_table.setRowCount(0)
-        self.select_all_checkbox.setChecked(False)  # 取消全选
-        self._reset_filter_controls()
-        
-        # 重置数据
+        self.display_row_to_original = {}
+        self.select_all_checkbox.setChecked(False)
         self.query_results = {}
-        self.total_count = len(sn_list) + len(id_list)
+        self.phone_query_results = []
+        self.total_count = total
         self.online_count = 0
         self.offline_count = 0
-        
-        # 禁用按钮
+        self.original_sn_text = ""
+        self.original_id_text = ""
+        self.original_sn_list = []
+        self.original_id_list = []
+        self._reset_filter_controls()
+
+    def _start_lookup(self, kind, **params):
+        self._lookup_kind = kind
+        self._lookup_cancelled = False
+        self._lookup_outcome = None
         self.main_buttons.disable()
-        self.query_btn.setText("查询中...")
-        
-        # 禁用筛选控件
-        self._update_filter_control_enabled_states()
-        
-        # 清理旧的查询线程
-        if hasattr(self, '_query_thread') and self._query_thread:
-            try:
-                self._query_thread.stop()
-                self._query_thread.quit()
-                self._query_thread.wait(timeout=2000)
-            except Exception as e:
-                from query_tool.utils.logger import logger
-                logger.debug(f"清理查询线程失败: {e}")
-        
-        # 启动查询线程
-        query_thread = QueryThread(sn_list, id_list, env, username, password, max_workers=self.thread_count)
-        query_thread.init_success.connect(self.on_query_init_success)
-        query_thread.single_result.connect(self.on_single_result)
-        query_thread.all_done.connect(self.on_query_complete)
-        query_thread.progress.connect(lambda msg: self.show_progress(msg))
-        query_thread.error.connect(self.on_query_error)
-        
-        # 连接 finished 信号进行清理
-        query_thread.finished.connect(lambda: self.thread_mgr.cleanup("query"))
-        
-        # 保存线程引用
-        self._query_thread = query_thread
-        self.thread_mgr.add("query", query_thread)
-        query_thread.start()
+        self._set_lookup_inputs_enabled(False)
+        button = self.query_btn if kind == "device" else self.phone_query_btn
+        button.setText("取消")
+        button.setIcon(QIcon(":/icons/common/connectting.png"))
+        button.setToolTip("取消本次查询")
+        button.setEnabled(True)
+        self.show_progress("正在查询...")
+        self._lookup_process.start_query(kind, max_workers=self.thread_count, **params)
+
+    def _set_lookup_inputs_enabled(self, enabled):
+        self.sn_input.setReadOnly(not enabled)
+        self.id_input.setReadOnly(not enabled)
+        for widget in (self.result_table, self.account_type_combo, self.phone_input, self.thread_count_combo):
+            widget.setEnabled(enabled)
+
+    def _cancel_lookup(self):
+        if self._lookup_cancelled:
+            return
+        self._lookup_cancelled = True
+        button = self.query_btn if self._lookup_kind == "device" else self.phone_query_btn
+        button.setEnabled(False)
+        button.setToolTip("取消中...")
+        self.show_progress("正在取消查询...")
+        self._lookup_process.cancel()
+
+    def _on_lookup_event(self, name, args):
+        if self._lookup_kind is None or self._lookup_cancelled or self._lookup_outcome is not None:
+            return
+        if name == "progress":
+            self.show_progress(*args)
+        elif name == "init" and self._lookup_kind == "device":
+            self.on_query_init_success()
+        elif name == "item" and self._lookup_kind == "device":
+            self.on_single_result(*args)
+        elif name in ("complete", "error"):
+            self._lookup_outcome = name, args
+
+    def _on_lookup_finished(self, process_error):
+        kind = self._lookup_kind
+        if kind is None:
+            return
+        outcome, self._lookup_outcome = self._lookup_outcome, None
+        self._lookup_kind = None
+        self.main_buttons.enable()
+        self._set_lookup_inputs_enabled(True)
+        button = self.query_btn if kind == "device" else self.phone_query_btn
+        button.setIcon(QIcon(":/icons/common/search.png"))
+        button.setToolTip("")
+
+        if not self._lookup_cancelled and not process_error and outcome and outcome[0] == "complete":
+            if kind == "device":
+                self.on_query_complete()
+            else:
+                self.on_phone_query_success(*outcome[1])
+            return
+
+        # 保留已收到的设备结果，移除仍在查询中的占位行。
+        self.refresh_table_display()
+        self._refresh_query_actions()
+        if self._lookup_cancelled:
+            self.show_info("已取消查询")
+        else:
+            message = outcome[1][0] if outcome and outcome[0] == "error" else process_error or "查询进程未返回结果"
+            self.show_error(f"查询失败：{message}")
+
+    def is_environment_busy(self):
+        return self._lookup_kind is not None or super().is_environment_busy()
 
     def on_query_init_success(self):
         """查询初始化成功"""
@@ -1272,15 +1332,6 @@ class DeviceStatusPage(BasePage):
         # 最后心跳
         self.result_table.setItem(row, 8, QTableWidgetItem(last_heartbeat))
     
-    def on_query_error(self, error_msg):
-        """查询出错"""
-        self.main_buttons.enable()
-        
-        # 启用筛选控件
-        self._update_filter_control_enabled_states()
-        
-        self.show_error(f"查询失败: {error_msg}")
-    
     def on_query_complete(self):
         """查询完成"""
         self.main_buttons.enable()
@@ -1325,29 +1376,17 @@ class DeviceStatusPage(BasePage):
             f"查询完成：共 {self.total_count} 台设备，在线 {self.online_count} 台，离线 {self.offline_count} 台"
         )
         
-        # 查询完成后启用全选框，但批量操作按钮保持禁用（直到有设备被选中）
-        if self.result_table.rowCount() > 0:
-            self.select_all_checkbox.setEnabled(True)
-        else:
-            self.select_all_checkbox.setEnabled(False)
-        
-        # 批量操作按钮初始状态为禁用，等待用户勾选设备
-        self.batch_wake_btn.setEnabled(False)
-        self.batch_reboot_btn.setEnabled(False)
-        self.batch_upgrade_btn.setEnabled(False)
-        self.upgrade_stress_btn.setEnabled(False)
-        self.batch_collect_btn.setEnabled(False)
-        
-        # 收集所有型号和版本号并更新下拉框
+        self._refresh_query_actions()
+
+    def _refresh_query_actions(self):
+        self.select_all_checkbox.setEnabled(self.result_table.rowCount() > 0)
+        self.update_batch_wake_button_state()
         self.update_filter_combos()
-        
-        # 启用筛选控件
-        self._update_filter_control_enabled_states()
-        
-        # 初始化匹配数量为全部数量
         self.match_count_label.setText(f"数量: {self.result_table.rowCount()} / {self.total_count}")
 
     def on_environment_changed(self, env):
+        if self._lookup_kind is not None:
+            self._cancel_lookup()
         sn_text = self.sn_input.toPlainText()
         id_text = self.id_input.toPlainText()
         self.on_clear()
@@ -1355,20 +1394,17 @@ class DeviceStatusPage(BasePage):
         self.id_input.setPlainText(id_text)
         self._device_query = None
         self._device_query_env = None
-        self._query_thread = None
-
-        self.phone_query_btn.setEnabled(True)
-        self.phone_query_btn.setText('账号查询')
+        if self._lookup_kind is None:
+            self.phone_query_btn.setEnabled(True)
+            self.phone_query_btn.setText('账号查询')
 
     def on_clear(self):
         """清空按钮点击"""
         self.sn_input.clear()
         self.id_input.clear()
-        self.result_table.setRowCount(0)
-        self.select_all_checkbox.setChecked(False)
         self.query_input_type = None
         self.query_input_list = []
-        self.query_results = {}
+        self._reset_query_results()
         
         # 清空后禁用全选框和批量操作按钮
         self.select_all_checkbox.setEnabled(False)
@@ -1377,15 +1413,6 @@ class DeviceStatusPage(BasePage):
         self.batch_upgrade_btn.setEnabled(False)
         self.upgrade_stress_btn.setEnabled(False)
         self.batch_collect_btn.setEnabled(False)
-        
-        # 重置筛选条件
-        self._reset_filter_controls()
-        
-        # 重置原始文本和列表
-        self.original_sn_text = ""
-        self.original_id_text = ""
-        self.original_sn_list = []
-        self.original_id_list = []
         
         self.show_success("清空完成")
     
@@ -2177,11 +2204,21 @@ class DeviceStatusPage(BasePage):
     
     def cleanup(self):
         """清理资源"""
+        self._stop_lookup_for_exit()
         self.thread_mgr.stop_all()
 
     def fast_cleanup(self):
         """更新重启时快速回收后台线程。"""
+        self._stop_lookup_for_exit()
         self.thread_mgr.stop_all(wait_ms=300, force=True)
+
+    def _stop_lookup_for_exit(self):
+        if self._lookup_kind is None:
+            return
+        self._lookup_kind = None
+        self._lookup_outcome = None
+        self._lookup_process.cancel()
+        self._lookup_process.waitForFinished(1000)
 
     def refresh_theme(self):
         """主题切换时刷新样式"""
@@ -2216,6 +2253,11 @@ class DeviceStatusPage(BasePage):
     
     def on_phone_query(self):
         """账号查询按钮点击"""
+        if self._lookup_kind is not None:
+            if self._lookup_kind == "account":
+                self._cancel_lookup()
+            return
+
         phone = self.phone_input.currentText().strip()
         account_type = self.get_selected_account_query_type()
         
@@ -2233,38 +2275,17 @@ class DeviceStatusPage(BasePage):
         self.sn_input.clear()
         self.id_input.clear()
         
-        # 清空表格和取消全选
-        self.result_table.setRowCount(0)
-        self.select_all_checkbox.setChecked(False)
-        
-        # 禁用按钮
-        self.phone_query_btn.setEnabled(False)
-        self.phone_query_btn.setText("查询中...")
-        
-        # 清空结果
-        self.phone_query_results = []
-        
-        # 启动查询线程（使用与设备查询相同的线程数）
-        phone_query_thread = PhoneQueryThread(
-            phone,
-            env,
-            username,
-            password,
-            max_workers=self.thread_count,
+        self.query_input_type = None
+        self.query_input_list = []
+        self._reset_query_results()
+        self._start_lookup(
+            "account",
+            phone=phone,
+            env=env,
+            username=username,
+            password=password,
             account_type=account_type,
         )
-        phone_query_thread.progress.connect(lambda msg: self.show_progress(msg))
-        phone_query_thread.error.connect(self.on_phone_query_error)
-        phone_query_thread.success.connect(self.on_phone_query_success)
-        
-        self.thread_mgr.add("phone_query", phone_query_thread)
-        phone_query_thread.start()
-    
-    def on_phone_query_error(self, error_msg):
-        """账号查询出错"""
-        self.phone_query_btn.setEnabled(True)
-        self.phone_query_btn.setText("账号查询")
-        self.show_error(error_msg)
     
     def on_phone_query_success(self, results, models):
         """账号查询成功"""

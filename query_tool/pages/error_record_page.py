@@ -602,7 +602,7 @@ class ErrorRecordPage(BasePage):
         thread = MetaLoadThread()
         thread.finished.connect(lambda models, modules, env=thread.env: self._on_meta_loaded(models, modules) if env == get_active_environment() else None)
         thread.error.connect(lambda message, env=thread.env: self._on_meta_error(message) if env == get_active_environment() else None)
-        thread.finished.connect(lambda: thread.deleteLater())
+        QThread.finished.__get__(thread).connect(thread.deleteLater)
         self.thread_mgr.add("meta", thread)
         thread.start()
 
@@ -688,6 +688,8 @@ class ErrorRecordPage(BasePage):
         self.show_info("已重置筛选条件")
 
     def _do_query(self, page):
+        if self.thread_mgr.is_running("query"):
+            return
         self.current_page = page
 
         # 收集参数
@@ -707,16 +709,6 @@ class ErrorRecordPage(BasePage):
         self.next_btn.setEnabled(False)
         self.result_table.setRowCount(0)
 
-        # 清理旧线程
-        if hasattr(self, '_query_thread') and self._query_thread:
-            try:
-                if self._query_thread.isRunning():
-                    self._query_thread.quit()
-                    self._query_thread.wait(2000)
-            except RuntimeError:
-                pass
-            self._query_thread = None
-
         thread = ErrorRecordQueryThread(
             page=page, size=self.per_page,
             device_sn=device_sn, device_model=device_model,
@@ -725,7 +717,7 @@ class ErrorRecordPage(BasePage):
         )
         thread.finished.connect(lambda *args, env=thread.env: self._on_query_success(*args) if env == get_active_environment() else None)
         thread.error.connect(lambda message, env=thread.env: self._on_query_error(message) if env == get_active_environment() else None)
-        thread.finished.connect(lambda: thread.deleteLater())
+        QThread.finished.__get__(thread).connect(thread.deleteLater)
         self._query_thread = thread
         self.thread_mgr.add("query", thread)
         thread.start()
@@ -848,21 +840,15 @@ class ErrorRecordPage(BasePage):
             self._copy_item_text(item, show_message=True)
 
     def _show_device_info_dialog(self, device_sn, fallback_model=""):
+        if self.thread_mgr.is_running("device_info"):
+            self.show_info("正在查询设备信息，请稍候")
+            return
         self.show_progress(f"正在查询设备 {device_sn} 信息...")
 
-        if hasattr(self, '_device_info_thread') and self._device_info_thread:
-            try:
-                if self._device_info_thread.isRunning():
-                    self._device_info_thread.quit()
-                    self._device_info_thread.wait(2000)
-            except RuntimeError:
-                pass
-            self._device_info_thread = None
-
         thread = DeviceInfoQueryThread(device_sn, fallback_model=fallback_model)
-        thread.finished.connect(self._on_device_info_success)
-        thread.error.connect(self._on_device_info_error)
-        thread.finished.connect(lambda: thread.deleteLater())
+        thread.finished.connect(lambda info, env=thread.env: self._on_device_info_success(info) if env == get_active_environment() else None)
+        thread.error.connect(lambda msg, env=thread.env: self._on_device_info_error(msg) if env == get_active_environment() else None)
+        QThread.finished.__get__(thread).connect(thread.deleteLater)
         self._device_info_thread = thread
         self.thread_mgr.add("device_info", thread)
         thread.start()
@@ -979,6 +965,10 @@ class ErrorRecordPage(BasePage):
 
     def _start_full_export(self, file_path, mode):
         """启动全量数据拉取 + 导出线程，并显示进度弹窗"""
+        if getattr(self, "_export_thread", None) is not None:
+            self.show_info("上一次导出正在结束，请稍候")
+            return
+
         from PyQt5.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QProgressBar
         from PyQt5.QtCore import Qt
 
@@ -989,15 +979,14 @@ class ErrorRecordPage(BasePage):
         dlg.setFixedSize(360, 120)
         dlg.setModal(True)
         vl = QVBoxLayout(dlg)
-        self._export_status_lbl = QLabel("正在拉取数据，请稍候...")
-        self._export_status_lbl.setAlignment(Qt.AlignCenter)
+        status_label = QLabel("正在拉取数据，请稍候...")
+        status_label.setAlignment(Qt.AlignCenter)
         bar = QProgressBar()
         bar.setRange(0, 0)   # 不确定进度，滚动条
         cancel_btn = QPushButton("取消")
-        vl.addWidget(self._export_status_lbl)
+        vl.addWidget(status_label)
         vl.addWidget(bar)
         vl.addWidget(cancel_btn)
-        self._export_dlg = dlg
 
         thread = _FullExportThread(
             params=self._get_export_params(),
@@ -1007,26 +996,21 @@ class ErrorRecordPage(BasePage):
             mode=mode,
         )
         self._export_thread = thread
-        cancel_btn.clicked.connect(thread.cancel)
         cancel_btn.clicked.connect(dlg.reject)
-        thread.progress.connect(self._export_status_lbl.setText)
-        thread.finished.connect(lambda msg: self._on_export_done(msg, dlg))
-        thread.error.connect(lambda msg: self._on_export_error(msg, dlg))
-        thread.finished.connect(lambda _: thread.deleteLater())
+        dlg.rejected.connect(thread.cancel)
+        thread.progress.connect(status_label.setText)
+        thread.succeeded.connect(lambda msg: self._on_export_done(msg, dlg) if dlg.isVisible() else None)
+        thread.error.connect(lambda msg: self._on_export_error(msg, dlg) if dlg.isVisible() else None)
 
-        def on_cancel():
-            thread.cancel()
-            try:
-                thread.finished.disconnect()
-                thread.error.disconnect()
-            except Exception:
-                pass
-            dlg.reject()
+        def release_export():
+            self._export_thread = None
+            dlg.deleteLater()
+            thread.deleteLater()
 
-        cancel_btn.clicked.connect(on_cancel)
+        thread.finished.connect(release_export)
+        dlg.show()
+        set_dark_title_bar(dlg)
         thread.start()
-        QTimer.singleShot(0, lambda: set_dark_title_bar(dlg))
-        dlg.exec_()
 
     def _on_export_done(self, msg, dlg):
         dlg.accept()
@@ -1085,7 +1069,7 @@ class ErrorRecordPage(BasePage):
 class _FullExportThread(QThread):
     """全量拉取所有页数据并导出到文件"""
     progress = pyqtSignal(str)
-    finished = pyqtSignal(str)
+    succeeded = pyqtSignal(str)
     error = pyqtSignal(str)
 
     def __init__(self, params, total, per_page, file_path, mode):
@@ -1101,25 +1085,17 @@ class _FullExportThread(QThread):
     def cancel(self):
         self._cancelled = True
 
-    @staticmethod
-    def _make_daemon_executor(max_workers):
-        """创建使用守护线程的线程池，程序退出时不阻塞"""
-        import threading
-        from concurrent.futures import ThreadPoolExecutor as _TPE
-        executor = _TPE(max_workers=max_workers,
-                        thread_name_prefix="export_worker")
-        # 将已创建的线程设为守护线程
-        for t in executor._threads:
-            t.daemon = True
-        return executor
-
     def run(self):
         try:
             from query_tool.utils.error_record_api import _make_device_query, fetch_error_records
             from concurrent.futures import ThreadPoolExecutor, as_completed
 
             # 先用一个实例拿第一页，确认总页数（同时预热 token 缓存）
+            if self._cancelled:
+                return
             dq = _make_device_query(self._env)
+            if self._cancelled:
+                return
             first_records, _, total_pages, _ = fetch_error_records(
                 dq, page=1, size=self._per_page, **self._params
             )
@@ -1137,13 +1113,17 @@ class _FullExportThread(QThread):
                 max_workers = min(10, total_pages - 1)
 
                 def fetch_page(page):
+                    if self._cancelled:
+                        return page, []
                     dq_i = _make_device_query(self._env)
+                    if self._cancelled:
+                        return page, []
                     records, _, _, _ = fetch_error_records(
                         dq_i, page=page, size=self._per_page, **self._params
                     )
                     return page, records
 
-                with self._make_daemon_executor(max_workers) as executor:
+                with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="export_worker") as executor:
                     futures = {executor.submit(fetch_page, p): p for p in range(2, total_pages + 1)}
                     done_count = 1
                     for future in as_completed(futures):
@@ -1156,6 +1136,9 @@ class _FullExportThread(QThread):
                         page_results[page] = records
                         done_count += 1
                         self.progress.emit(f"已拉取 {done_count}/{total_pages} 页...")
+
+            if self._cancelled:
+                return
 
             # 按页码顺序合并
             all_records = []
@@ -1185,7 +1168,7 @@ class _FullExportThread(QThread):
             for rec in records:
                 writer.writerow([rec.get(k, "") or "" for k in fields])
         import os
-        self.finished.emit(f"导出成功：{os.path.basename(self._file_path)}（共 {len(records)} 条）")
+        self.succeeded.emit(f"导出成功：{os.path.basename(self._file_path)}（共 {len(records)} 条）")
 
     # ---- JSON ----
     def _write_json(self, records):
@@ -1205,6 +1188,8 @@ class _FullExportThread(QThread):
             try:
                 from query_tool.utils.error_record_api import _make_device_query
                 dq_i = _make_device_query(self._env)
+                if self._cancelled:
+                    return sn, ""
                 info = dq_i.get_device_info(dev_sn=sn)
                 recs = info.get('data', {}).get('records', [])
                 if recs and not self._cancelled:
@@ -1216,7 +1201,7 @@ class _FullExportThread(QThread):
             return sn, ""
 
         done = 0
-        with self._make_daemon_executor(50) as executor:
+        with ThreadPoolExecutor(max_workers=50, thread_name_prefix="export_worker") as executor:
             futures = {executor.submit(query_pwd, sn): sn for sn in sns}
             for future in as_completed(futures):
                 if self._cancelled:
@@ -1231,6 +1216,8 @@ class _FullExportThread(QThread):
                 if done % 10 == 0 or done == total_sns:
                     self.progress.emit(f"查询密码中 {done}/{total_sns}...")
 
+        if self._cancelled:
+            return
         self.progress.emit("正在写入 JSON...")
         json_records = []
         for sn in sns:  # sns 已去重，每个 SN 只写一条
@@ -1249,4 +1236,4 @@ class _FullExportThread(QThread):
             f.write(',\n    '.join(lines))
             f.write('\n]}')
 
-        self.finished.emit(f"导出成功：{os.path.basename(self._file_path)}（共 {len(json_records)} 条）")
+        self.succeeded.emit(f"导出成功：{os.path.basename(self._file_path)}（共 {len(json_records)} 条）")

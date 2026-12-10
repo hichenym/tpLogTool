@@ -6,13 +6,14 @@ import json
 import logging
 import ssl
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
 import urllib.request
 import uuid
-from dataclasses import dataclass, field
-from typing import Callable, Optional
+from dataclasses import dataclass, field, replace
+from typing import BinaryIO, Callable, Optional
 
 from query_tool.utils.internal_launch import build_internal_command
 from query_tool.utils.runtime_credential_cache import (
@@ -41,6 +42,7 @@ from .config import (
     DEFAULT_QUERY_DEVICE_DELAY_S,
     DEFAULT_TEXT_RESULT_SETTLE_S,
     DEVICE_GATEWAY_ID,
+    SESSION_DISCONNECTED_MESSAGE,
     resolve_sdk_bin_dir,
 )
 from .models import CloudCredentials, CommandResult, DeviceCredentials, ParsedPayload, ProgressCallback, TransferProgress
@@ -110,7 +112,17 @@ TPSRTC_PROPERTY_AUTO_TRANSPORT = 36
 
 ERR_P2P_USER_NOT_AUTH = 8
 HEARTBEAT_INTERVAL_S = 10.0
-FILE_IDLE_SETTLE_S = 0.35
+SIOT_PROBE_TIMEOUT_S = 40
+SIOT_PROBE_STAGES = {
+    "load": "加载 SDK",
+    "startup": "初始化 SDK",
+    "connect": "建立信令连接",
+    "handshake": "等待信令握手",
+    "query_send": "发送设备状态查询",
+    "query_wait": "等待设备状态响应",
+    "close": "关闭信令连接",
+    "cleanup": "清理 SDK",
+}
 MAX_CLOUD_CREDENTIAL_REFRESH_RETRIES = 2
 INTERACTIVE_COMMAND_START_TIMEOUT_MS = 5_000
 
@@ -247,38 +259,40 @@ class _CommandWaiter:
     progress_callback: Optional[ProgressCallback] = None
     responses: list[ParsedPayload] = field(default_factory=list)
     text_parts: list[str] = field(default_factory=list)
-    binary_chunks: bytearray = field(default_factory=bytearray)
+    file_chunks: dict[int, bytes | int] = field(default_factory=dict)
+    download_stream: Optional[BinaryIO] = None
     filename: Optional[str] = None
-    file_started: bool = False
     file_finished: bool = False
+    file_end_offset: Optional[int] = None
+    file_error: str = ""
+    transport_error: str = ""
     has_error: bool = False
     packet_count: int = 0
     received_bytes: int = 0
     last_activity: float = field(default_factory=time.monotonic)
-    last_progress: float = field(default_factory=time.monotonic)
+    last_progress: Optional[float] = None
     event: threading.Event = field(default_factory=threading.Event)
+    _file_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def feed(self, payload: ParsedPayload) -> None:
+        if self.expects_file:
+            with self._file_lock:
+                if self.file_finished or self.file_error or self.transport_error:
+                    return
+                self.responses.append(
+                    replace(payload, binary_payload=b"") if self.download_stream is not None and payload.binary_payload else payload
+                )
+                self._feed_file(payload)
+                self.event.set()
+            return
+
         self.responses.append(payload)
-        now = time.monotonic()
-        self.last_activity = now
+        self.last_activity = time.monotonic()
 
         if payload.filename:
             self.filename = payload.filename
 
-        if payload.message_type == "SYSTEM_LOG_DATA" or payload.data_len > 0:
-            if not self.expects_file:
-                self.event.set()
-                return
-            self.file_started = True
-            self.packet_count += 1
-            if payload.data_len > 0 and payload.binary_payload:
-                self._append_chunk(payload.start_pos, payload.binary_payload[: payload.data_len])
-                self.received_bytes = max(self.received_bytes, payload.start_pos + payload.data_len)
-                self.last_progress = now
-            else:
-                self.file_finished = True
-            self._notify_progress(payload)
+        if payload.message_type == "SYSTEM_LOG_DATA" or (payload.data_len or 0) > 0:
             self.event.set()
             return
 
@@ -298,21 +312,97 @@ class _CommandWaiter:
 
         self.event.set()
 
-    def _append_chunk(self, start_pos: int, chunk: bytes) -> None:
-        offset = max(start_pos, 0)
-        required = offset + len(chunk)
-        if len(self.binary_chunks) < required:
-            self.binary_chunks.extend(b"\x00" * (required - len(self.binary_chunks)))
-        self.binary_chunks[offset:required] = chunk
+    def _feed_file(self, payload: ParsedPayload) -> None:
+        text = extract_printable_text(payload).strip()
+        if (payload.msg_flag and payload.msg_flag != "0") or "file fail" in text.lower():
+            self.has_error = True
+            self.file_error = text or _describe_payload_error(payload) or "设备返回文件下载失败"
+            return
+
+        data_len = payload.data_len
+        offset = payload.start_pos
+        if payload.message_type != "SYSTEM_LOG_DATA" and (data_len or 0) <= 0:
+            return
+        if data_len is None or data_len != len(payload.binary_payload):
+            self.file_error = "文件数据包长度无效或数据不完整"
+            return
+        if payload.filename:
+            self.filename = payload.filename
+
+        if data_len == 0:
+            if offset is not None and offset < 0:
+                self.file_error = "文件结束包偏移无效"
+                return
+            self.file_end_offset = offset
+            self.file_finished = True
+            return
+
+        if offset is None or offset < 0:
+            self.file_error = "文件数据包缺少有效偏移"
+            return
+        existing = self.file_chunks.get(offset)
+        try:
+            if self.download_stream is not None:
+                self.download_stream.seek(offset)
+                if isinstance(existing, int):
+                    existing = self.download_stream.read(existing)
+                if existing is None:
+                    if self.download_stream.write(payload.binary_payload) != data_len:
+                        raise OSError("写入临时文件不完整")
+                    self.file_chunks[offset] = data_len
+            elif existing is None:
+                self.file_chunks[offset] = payload.binary_payload
+        except (OSError, OverflowError) as exc:
+            self.file_error = f"写入下载临时文件失败：{exc}"
+            return
+        if existing is not None:
+            if existing != payload.binary_payload:
+                self.file_error = "相同偏移的文件数据包内容不一致"
+            return
+        self.received_bytes += data_len
+        self.packet_count += 1
+        self.last_progress = time.monotonic()
+        self._notify_progress(offset, data_len)
+
+    def set_transport_error(self, message: str) -> None:
+        with self._file_lock:
+            if not self.file_finished:
+                self.transport_error = message
+            self.event.set()
+
+    def wait_for_file(self, timeout_ms: int) -> CommandResult:
+        started_at = time.monotonic()
+        timeout = timeout_ms / 1000.0
+        while True:
+            with self._file_lock:
+                self.event.clear()
+                if self.file_finished or self.file_error or self.transport_error:
+                    break
+                latest_activity = max(started_at, self.last_progress or started_at)
+                remaining = latest_activity + timeout - time.monotonic()
+                if remaining <= 0:
+                    self.file_error = (
+                        "下载超时：未收到文件结束包"
+                        if self.file_chunks else "下载超时：设备未返回文件数据"
+                    )
+                    break
+            self.event.wait(timeout=remaining)
+        result = self.build_result()
+        if result.success:
+            self._notify_progress(result.received_bytes, 0, finished=True)
+        return result
 
     def has_text(self) -> bool:
         return bool(self.text_parts)
 
     def has_ack_only(self) -> bool:
-        return bool(self.responses) and not self.text_parts and not self.binary_chunks and not self.has_error
+        return bool(self.responses) and not self.text_parts and not self.has_error
 
     def build_result(self) -> CommandResult:
-        if self.text_parts:
+        if self.expects_file:
+            return self._build_file_result()
+
+        if self.text_parts and not self.transport_error:
             text = "\n".join(self.text_parts)
             return CommandResult(
                 command=self.command,
@@ -325,30 +415,12 @@ class _CommandWaiter:
                 responses=self.responses,
             )
 
-        if self.binary_chunks:
-            binary = bytes(self.binary_chunks)
-            suppress_content = self.expects_file and len(binary) > FILE_INLINE_OUTPUT_MAX_BYTES
-            text = "" if suppress_content else make_text_output(binary)
-            return CommandResult(
-                command=self.command,
-                command_kind=self.command_kind,
-                success=not self.has_error,
-                display_text=text,
-                acknowledged=True,
-                binary_payload=binary,
-                filename=self.filename,
-                received_bytes=max(self.received_bytes, len(binary)),
-                streamed_packets=self.packet_count,
-                content_suppressed=suppress_content,
-                responses=self.responses,
-            )
-
-        if self.has_error:
+        if self.has_error or self.transport_error:
             return CommandResult(
                 command=self.command,
                 command_kind=self.command_kind,
                 success=False,
-                display_text=self._build_error_text(),
+                display_text=self.transport_error or self._build_error_text(),
                 acknowledged=bool(self.responses),
                 filename=self.filename,
                 received_bytes=self.received_bytes,
@@ -368,6 +440,45 @@ class _CommandWaiter:
             responses=self.responses,
         )
 
+    def _build_file_result(self) -> CommandResult:
+        error = self.file_error or self.transport_error
+        binary = b""
+        if not error:
+            if not self.file_finished:
+                error = "下载未完成：未收到文件结束包"
+            else:
+                expected_offset = 0
+                chunks = []
+                for offset, chunk in sorted(self.file_chunks.items()):
+                    if offset != expected_offset:
+                        error = f"文件数据包偏移不连续：预期 {expected_offset}，收到 {offset}"
+                        break
+                    if isinstance(chunk, int):
+                        expected_offset += chunk
+                    else:
+                        chunks.append(chunk)
+                        expected_offset += len(chunk)
+                # 非零结束偏移可用于核对总大小。未提供大小时，依赖结束包和连续的数据范围。
+                if not error and self.file_end_offset and self.file_end_offset != expected_offset:
+                    error = f"文件长度不符：结束包偏移 {self.file_end_offset}，收到 {expected_offset} 字节"
+                if not error:
+                    binary = b"".join(chunks)
+
+        suppress_content = self.download_stream is not None or len(binary) > FILE_INLINE_OUTPUT_MAX_BYTES
+        return CommandResult(
+            command=self.command,
+            command_kind=self.command_kind,
+            success=not error,
+            display_text=error or ("" if suppress_content else make_text_output(binary)),
+            acknowledged=bool(self.responses),
+            binary_payload=binary,
+            filename=self.filename,
+            received_bytes=self.received_bytes,
+            streamed_packets=self.packet_count,
+            content_suppressed=suppress_content,
+            responses=self.responses,
+        )
+
     def _build_error_text(self) -> str:
         for payload in reversed(self.responses):
             text = extract_printable_text(payload).strip()
@@ -378,19 +489,19 @@ class _CommandWaiter:
                 return fallback
         return "命令执行失败。"
 
-    def _notify_progress(self, payload: ParsedPayload) -> None:
+    def _notify_progress(self, offset: int, chunk_size: int, finished: bool = False) -> None:
         if self.progress_callback is None:
             return
         try:
             self.progress_callback(
                 TransferProgress(
                     command=self.command,
-                    filename=self.filename or payload.filename or "",
-                    start_pos=max(payload.start_pos, 0),
-                    chunk_size=max(payload.data_len, 0),
+                    filename=self.filename or "",
+                    start_pos=offset,
+                    chunk_size=chunk_size,
                     received_bytes=self.received_bytes,
                     packet_index=self.packet_count,
-                    finished=self.file_finished,
+                    finished=finished,
                 )
             )
         except Exception:
@@ -420,11 +531,13 @@ class DeviceSession:
         self._status_ready = threading.Event()
         self._auth_ready = threading.Event()
         self._peer_ready = threading.Event()
+        self.connection_lost = threading.Event()
         self._stop_event = threading.Event()
         self._state_lock = threading.RLock()
 
         self._signal_connected = False
         self._device_online = False
+        self._device_unreachable = False
         self._device_is_4g = False
         self._authenticated = False
         self._peer_connected = False
@@ -503,25 +616,27 @@ class DeviceSession:
         if self.device is None:
             raise SiotError("device credentials are missing")
 
+        self.connection_lost.clear()
+        self._stop_event.clear()
         self._gateway_id = DEVICE_GATEWAY_ID
         self._gateway_id_4g = ""
         self._cloud_protocol = -1
         self._cloud_net_type = -1
         self._device_online = False
+        self._device_unreachable = False
         self._device_is_4g = False
         self._emit_status("正在检查设备状态...")
         self.cloud_credentials = self._load_cloud_credentials_for_connect(force_refresh)
         status = self._probe_device_status_via_siot_helper(self.cloud_credentials)
         self._apply_device_status(status)
-        if self._is_device_offline(status):
+        sleeping = self._is_device_sleeping(status)
+        if self._is_device_offline(status) or (self.device.console_online is False and not sleeping):
             self._emit_status(f"设备：{self.device.sn}不在线")
             raise SiotError(f"设备：{self.device.sn}不在线")
-        if self._is_device_sleeping(status):
+        if sleeping:
             self._emit_status("设备休眠，正在唤醒...")
             self._prepare_device_via_siot_helper()
-            self._emit_status("唤醒成功，正在连接设备...")
-        else:
-            self._emit_status("设备已在线，正在连接设备...")
+            self._emit_status("唤醒成功")
         self._emit_status("正在连接设备...")
         self._connect_signaling()
         self._query_device(wait_timeout=self._query_device_wait_timeout())
@@ -550,6 +665,7 @@ class DeviceSession:
         timeout_ms: int = DEFAULT_COMMAND_TIMEOUT_MS,
         progress_callback: Optional[ProgressCallback] = None,
         stream_log_callback: Optional[Callable[[str], None]] = None,
+        download_stream=None,
     ) -> CommandResult:
         command = command.strip()
         if not command:
@@ -561,7 +677,10 @@ class DeviceSession:
         if self._should_prepare_interactive_command(command):
             self._ensure_interactive_command_session(command)
 
-        result = self._execute_p2p_command(command, timeout_ms, progress_callback, stream_log_callback)
+        result = self._execute_p2p_command(
+            command, timeout_ms, progress_callback, stream_log_callback,
+            **({"download_stream": download_stream} if download_stream is not None else {}),
+        )
         self._update_interactive_command_state(command, result)
 
         if self._should_retry_with_interactive_restart(command, result):
@@ -577,12 +696,10 @@ class DeviceSession:
     def _ensure_ready(self) -> None:
         if self.device is None or self.cloud_credentials is None:
             raise SiotError("device session is not initialized")
-        if not self._signal_connected:
-            self._connect_signaling()
-        if not self._authenticated:
-            self._authenticate_via_signaling()
-        if not self._peer_connected:
-            self._connect_peer()
+        if self.connection_lost.is_set() or not (
+            self._signal_connected and self._authenticated and self._peer_connected
+        ):
+            raise SiotError(SESSION_DISCONNECTED_MESSAGE)
 
     @staticmethod
     def _is_interactive_start_command(command: str) -> bool:
@@ -774,6 +891,8 @@ class DeviceSession:
             raise SiotError("signaling connection is not ready")
 
         self._auth_ready.clear()
+        if self._device_unreachable:
+            raise SiotError(f"设备：{self.device.sn}不在线")
         auth_xml = build_auth_xml(self.device.password, self.device.sn, self.device.username, self.crypt)
         packed = pack_message(
             auth_xml,
@@ -799,7 +918,10 @@ class DeviceSession:
         if ret != 0:
             raise SiotError(f"failed to send auth message: {ret}")
 
-        if not self._auth_ready.wait(10.0) or not self._authenticated:
+        auth_ready = self._auth_ready.wait(10.0)
+        if self._device_unreachable:
+            raise SiotError(f"设备：{self.device.sn}不在线")
+        if not auth_ready or not self._authenticated:
             raise SiotError("device authentication failed")
 
     def _connect_peer(self) -> None:
@@ -852,6 +974,7 @@ class DeviceSession:
         timeout_ms: int,
         progress_callback: Optional[ProgressCallback],
         stream_log_callback: Optional[Callable[[str], None]],
+        download_stream=None,
     ) -> CommandResult:
         if not self._peer_conn:
             raise SiotError("peer connection is not ready")
@@ -872,6 +995,7 @@ class DeviceSession:
             command_kind="system_log",
             expects_file=is_file_command,
             progress_callback=progress_callback,
+            download_stream=download_stream,
         )
         log_level = parse_startlogp2p_level(command)
         enable_stream_log = is_startlogp2p_command(command) and log_level is not None and log_level != 0
@@ -881,6 +1005,8 @@ class DeviceSession:
             self._active_waiter = waiter
 
         try:
+            if self.connection_lost.is_set():
+                raise SiotError(SESSION_DISCONNECTED_MESSAGE)
             logging.info("Executing device command via P2P: %s", _safe_log_text(command))
             ret = self.lib.TPSRTC_SendData(
                 self._peer_conn,
@@ -892,6 +1018,13 @@ class DeviceSession:
             if ret != 0:
                 raise SiotError(f"TPSRTC_SendData failed: {ret}")
 
+            if is_file_command:
+                result = waiter.wait_for_file(timeout_ms)
+                if not result.success and not (waiter.file_finished or waiter.has_error):
+                    # Late file packets could otherwise be received by the next transfer.
+                    self._handle_disconnect(result.display_text)
+                return result
+
             deadline = time.monotonic() + timeout_ms / 1000.0
             lowered = command.lower()
 
@@ -900,9 +1033,12 @@ class DeviceSession:
                 waiter.event.wait(timeout=min(0.5, max(remaining, 0.0)))
                 waiter.event.clear()
 
+                if waiter.transport_error:
+                    return waiter.build_result()
+
                 if waiter.has_text():
                     settle_deadline = time.monotonic() + DEFAULT_TEXT_RESULT_SETTLE_S
-                    while time.monotonic() < settle_deadline:
+                    while time.monotonic() < settle_deadline and not waiter.transport_error:
                         settle_remaining = settle_deadline - time.monotonic()
                         waiter.event.wait(timeout=min(0.1, max(settle_remaining, 0.0)))
                         waiter.event.clear()
@@ -916,30 +1052,7 @@ class DeviceSession:
                         self._stream_log_enabled = False
                     return result
 
-                if is_file_command and waiter.file_finished:
-                    result = waiter.build_result()
-                    if enable_stream_log:
-                        self._stream_log_listener = stream_log_callback
-                        self._stream_log_enabled = True
-                        result.keep_listening = True
-                    elif disable_stream_log:
-                        self._stream_log_listener = None
-                        self._stream_log_enabled = False
-                    return result
-
-                if is_file_command and waiter.file_started:
-                    if time.monotonic() - waiter.last_progress >= FILE_IDLE_SETTLE_S:
-                        result = waiter.build_result()
-                        if enable_stream_log:
-                            self._stream_log_listener = stream_log_callback
-                            self._stream_log_enabled = True
-                            result.keep_listening = True
-                        elif disable_stream_log:
-                            self._stream_log_listener = None
-                            self._stream_log_enabled = False
-                        return result
-
-                if not is_file_command and waiter.has_ack_only():
+                if waiter.has_ack_only():
                     settle_s = DEFAULT_EMPTY_RESULT_SETTLE_S
                     if lowered == "syscmd start":
                         settle_s = DEFAULT_TEXT_RESULT_SETTLE_S
@@ -1036,15 +1149,15 @@ class DeviceSession:
             self._apply_device_status(message)
 
     def _apply_device_status(self, message: dict) -> None:
-        online = int(message.get("online", 0) or 0)
-        online4g = int(message.get("online4g", 0) or 0)
+        online = self._probe_status_value(message.get("online"))
+        online4g = self._probe_status_value(message.get("online4g"))
         protocol = message.get("protocol")
         net_type = message.get("netType")
         dev_gateway_id = message.get("devGatewayId") or ""
         dev_gateway_id_4g = message.get("devGatewayId4g") or ""
 
-        self._device_online = online != 0
-        self._device_is_4g = self._device_is_4g or online4g != 0 or bool(dev_gateway_id_4g)
+        self._device_online = online is not None and online > 0
+        self._device_is_4g = self._device_is_4g or bool(online4g and online4g > 0) or bool(dev_gateway_id_4g)
         if isinstance(protocol, int):
             self._cloud_protocol = protocol
         if isinstance(net_type, int):
@@ -1071,8 +1184,8 @@ class DeviceSession:
         if parsed.message_type == "TPS_COMMON_MESSAGE":
             if parsed.msg_flag == str(ERR_P2P_USER_NOT_AUTH):
                 logging.warning("Device reported auth expired")
-                self._authenticated = False
-                self._invalidate_interactive_command_session()
+                self._handle_disconnect("设备认证已失效")
+                return
             with self._waiter_lock:
                 waiter = self._active_waiter
             if waiter is not None:
@@ -1141,7 +1254,6 @@ class DeviceSession:
     def _start_heartbeat_loop(self) -> None:
         if self._heartbeat_thread and self._heartbeat_thread.is_alive():
             return
-        self._stop_event.clear()
         self._heartbeat_thread = threading.Thread(
             target=self._heartbeat_loop,
             name="siot-heartbeat",
@@ -1152,14 +1264,12 @@ class DeviceSession:
     def _heartbeat_loop(self) -> None:
         while not self._stop_event.wait(HEARTBEAT_INTERVAL_S):
             try:
-                if not self._signal_connected or not self._authenticated or not self._peer_connected:
-                    self._ensure_ready()
                 self._send_heartbeat()
             except Exception as exc:  # pragma: no cover
                 logging.warning("Heartbeat failed: %s", exc)
 
     def _send_heartbeat(self) -> None:
-        if not self._siot_conn or not self._authenticated or self.device is None:
+        if self._stop_event.is_set() or not self._siot_conn or not self._authenticated or self.device is None:
             return
         heartbeat_xml = _build_heartbeat_xml()
         packed = pack_message(
@@ -1188,6 +1298,9 @@ class DeviceSession:
             logging.warning("TPSIOT_AppSend(heartbeat) failed: %s", ret)
 
     def _on_siot_event(self, conn, event, err_code, data_ptr, data_len, arg) -> None:
+        if self._stop_event.is_set():
+            return
+
         if event == TPSIOT_CONN_HANDSHAKED:
             self._signal_connected = True
             self._signal_ready.set()
@@ -1196,9 +1309,7 @@ class DeviceSession:
 
         if event in (TPSIOT_CONN_HANDSHAKED_FAILED, TPSIOT_CONN_FAILED, TPSIOT_CONN_CLOSED):
             self._signal_connected = False
-            self._authenticated = False
-            self._peer_connected = False
-            self._invalidate_interactive_command_session()
+            self._handle_disconnect("设备信令连接已断开")
             self._signal_ready.set()
             logging.warning("Signaling event failed/closed: event=%s err=%s", event, err_code)
             return
@@ -1213,6 +1324,8 @@ class DeviceSession:
 
         message = ctypes.cast(data_ptr, ctypes.POINTER(TPSIOT_DeviceMessage)).contents
         if message.feedbackCode == TPSIOT_FB_UNREACHABLE_DEVICE:
+            if self.device and message.deviceSN and message.deviceSN != self.device.sn.encode("utf-8"):
+                return
             self._device_online = False
             if self._peer_connected:
                 self._log_unreachable_signaling(keep_session=True)
@@ -1220,6 +1333,7 @@ class DeviceSession:
                 return
             self._authenticated = False
             self._peer_connected = False
+            self._device_unreachable = True
             self._log_unreachable_signaling(keep_session=False)
             self._status_ready.set()
             self._auth_ready.set()
@@ -1233,6 +1347,9 @@ class DeviceSession:
         self._handle_transport_packet(raw, source="signaling")
 
     def _on_peer_event(self, conn, event, err_code, data_ptr, data_len, arg) -> None:
+        if self._stop_event.is_set():
+            return
+
         if event == TPSRTC_PEER_EVENT_DATA_CHANNEL_CONNECTED:
             self._peer_connected = True
             self._peer_ready.set()
@@ -1240,8 +1357,7 @@ class DeviceSession:
             return
 
         if event in (TPSRTC_PEER_EVENT_DATA_CHANNEL_TIMEOUT, TPSRTC_PEER_EVENT_DATA_CHANNEL_CLOSED):
-            self._peer_connected = False
-            self._invalidate_interactive_command_session()
+            self._handle_disconnect("P2P 数据通道已断开或超时")
             self._peer_ready.set()
             logging.warning("P2P data channel closed or timeout: event=%s err=%s", event, err_code)
             return
@@ -1315,10 +1431,28 @@ class DeviceSession:
         value_end = segment.find('"', value_start)
         return segment[value_start:value_end] if value_end >= 0 else ""
 
+    def _handle_disconnect(self, message: str) -> None:
+        if self._peer_connected:
+            self._stop_event.set()
+            self.connection_lost.set()
+        self._authenticated = False
+        self._peer_connected = False
+        self._invalidate_interactive_command_session()
+        self._abort_active_command(message)
+
+    def _abort_active_command(self, message: str) -> None:
+        with self._waiter_lock:
+            waiter = self._active_waiter
+        if waiter is not None:
+            if waiter.expects_file and not message.startswith("下载"):
+                message = f"下载中断：{message}"
+            waiter.set_transport_error(message)
+
     def close(self) -> None:
         self._stop_event.set()
+        self._abort_active_command("设备连接已关闭")
         if self._heartbeat_thread and self._heartbeat_thread.is_alive():
-            self._heartbeat_thread.join(timeout=1.0)
+            self._heartbeat_thread.join()
         self._heartbeat_thread = None
 
         with self._waiter_lock:
@@ -1327,12 +1461,16 @@ class DeviceSession:
         if self._peer_conn:
             try:
                 self.lib.TPSRTC_DisconnectPeer(self._peer_conn)
+            except Exception:
+                logging.exception("Could not disconnect the peer")
             finally:
                 self._peer_conn = None
 
         if self._siot_conn:
             try:
                 self.lib.TPSIOT_Close(self._siot_conn)
+            except Exception:
+                logging.exception("Could not close the signaling connection")
             finally:
                 self._siot_conn = None
 
@@ -1393,42 +1531,23 @@ class DeviceSession:
     def _prepare_device_via_siot_helper(self) -> None:
         params = self._build_prepare_params()
         logging.info("Preparing device via libsiot helper: %s", self.device.sn)
-        proc = subprocess.Popen(
-            build_internal_command(
-                "--siot-helper-prepare",
-                str(resolve_sdk_bin_dir(SDK_BIN_DIR)),
-                json.dumps(params, separators=(",", ":")),
-                self.device.sn,
-                self.device.username,
-                self.device.password,
-            ),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
+        command = build_internal_command(
+            "--siot-helper-prepare",
+            str(resolve_sdk_bin_dir(SDK_BIN_DIR)),
+            json.dumps(params, separators=(",", ":")),
+            self.device.sn,
+            self.device.username,
+            self.device.password,
         )
-        saw_wakeup = False
-        helper_lines: list[str] = []
-        try:
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                text = line.rstrip()
-                if not text:
-                    continue
-                helper_lines.append(text)
-                if "Waking up 4G device" in text and not saw_wakeup:
-                    saw_wakeup = True
-                    self._emit_status("设备休眠，正在唤醒...")
-                logging.info("Wakeup helper: %s", text)
-            proc.wait(timeout=90)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            raise SiotError("wakeup helper timed out")
-
-        helper_output = "\n".join(helper_lines)
-        if proc.returncode != 0:
-            helper_error = helper_output.strip() or f"exit code {proc.returncode}"
-            raise SiotError(f"wakeup helper failed: {helper_error}")
+        with tempfile.TemporaryFile() as output:
+            try:
+                process = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, timeout=90)
+            except subprocess.TimeoutExpired as exc:
+                raise SiotError("wakeup helper timed out") from exc
+            if process.returncode:
+                output.seek(max(0, output.tell() - 16_384))
+                helper_error = output.read().decode("utf-8", errors="replace").strip()
+                raise SiotError(f"wakeup helper failed: {helper_error or process.returncode}")
         logging.info("libsiot prepare/login helper succeeded for %s", self.device.sn)
 
     def _probe_device_status_via_siot_helper(self, credentials: CloudCredentials) -> dict:
@@ -1443,43 +1562,63 @@ class DeviceSession:
             "key_version": credentials.jwt_key_version,
             "sn": self.device.sn,
         }
-        proc = subprocess.run(
-            build_internal_command(
-                "--siot-helper-probe",
-                str(resolve_sdk_bin_dir(SDK_BIN_DIR)),
-                json.dumps(probe_params, separators=(",", ":")),
-            ),
-            capture_output=True,
-            text=True,
-            timeout=40,
-        )
-        combined = "\n".join(part for part in (proc.stdout, proc.stderr) if part).strip()
-        if combined:
-            logging.info("Probe helper output:\n%s", combined)
-        if proc.returncode != 0:
-            raise SiotError(combined or "device status probe failed")
+        timed_out = False
+        # Preserve flushed diagnostics if Windows kills a timed-out helper.
+        with tempfile.TemporaryFile() as output:
+            try:
+                process = subprocess.run(
+                    build_internal_command("--siot-helper-probe", str(resolve_sdk_bin_dir(SDK_BIN_DIR))),
+                    input=json.dumps(probe_params).encode("utf-8"),
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    timeout=SIOT_PROBE_TIMEOUT_S,
+                )
+            except subprocess.TimeoutExpired:
+                timed_out = True
 
-        for line in reversed(proc.stdout.splitlines()):
-            line = line.strip()
-            if not line.startswith("{"):
-                continue
+            output.seek(0)
+            lines = output.read().decode("utf-8", errors="replace").splitlines()
+
+        stage = "启动探测进程"
+        result = None
+        for line in lines:
             try:
                 payload = json.loads(line)
-            except Exception:
+            except json.JSONDecodeError:
                 continue
-            if isinstance(payload, dict):
-                if "probe_error" in payload:
-                    raise SiotError(str(payload["probe_error"]))
-                return payload
-        raise SiotError("device status probe returned no valid payload")
+            if not isinstance(payload, dict):
+                continue
+            probe_stage = payload.get("probe_stage")
+            if isinstance(probe_stage, str) and probe_stage in SIOT_PROBE_STAGES:
+                stage = SIOT_PROBE_STAGES[probe_stage]
+            elif "probe_error" in payload or "online" in payload or "online4g" in payload:
+                result = payload
+
+        if result is not None and "probe_error" in result:
+            raise SiotError(str(result["probe_error"]))
+        if timed_out:
+            raise SiotError(f"设备状态探测超时（{stage}，{SIOT_PROBE_TIMEOUT_S} 秒）")
+        if process.returncode != 0:
+            raise SiotError(f"设备状态探测失败（{stage}，退出码 {process.returncode}）")
+        if result is None:
+            raise SiotError("探测进程未返回有效设备状态")
+        return result
 
     @staticmethod
-    def _is_device_sleeping(status: dict) -> bool:
-        return int(status.get("online", 0) or 0) == 0 and int(status.get("online4g", 0) or 0) != 0
+    def _probe_status_value(value) -> Optional[int]:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
 
-    @staticmethod
-    def _is_device_offline(status: dict) -> bool:
-        return int(status.get("online", 0) or 0) == 0 and int(status.get("online4g", 0) or 0) == 0
+    @classmethod
+    def _is_device_sleeping(cls, status: dict) -> bool:
+        online4g = cls._probe_status_value(status.get("online4g"))
+        return cls._probe_status_value(status.get("online", 0)) == 0 and online4g is not None and online4g > 0
+
+    @classmethod
+    def _is_device_offline(cls, status: dict) -> bool:
+        return cls._probe_status_value(status.get("online")) == 0 and cls._probe_status_value(status.get("online4g", 0)) == 0
 
     def _emit_status(self, message: str) -> None:
         if self._status_callback is None:

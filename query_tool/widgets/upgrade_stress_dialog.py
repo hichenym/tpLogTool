@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -32,8 +31,7 @@ from .adaptive_dialog import AdaptiveDialog
 from .batch_upgrade_dialog import FirmwareQueryThread
 from .custom_widgets import ClickableLineEdit, prompt_configure_account, set_dark_title_bar
 from query_tool.utils import StyleManager, get_account_config
-from query_tool.utils.internal_launch import build_internal_command
-from query_tool.utils.task_center import TASK_LIST_LIMIT, count_all_tasks, create_task, ensure_unique_task_name
+from query_tool.utils.task_center import TASK_LIST_LIMIT, count_all_tasks, create_task, ensure_unique_task_name, start_task_process
 from query_tool.utils.theme_manager import t
 
 
@@ -614,11 +612,10 @@ class UpgradeStressDialog(AdaptiveDialog):
                 self.parent_window.show_warning(str(exc))
             return
 
-        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        subprocess.Popen(
-            build_internal_command("--upgrade-stress-runner", task_meta["task_id"]),
-            creationflags=creation_flags,
-        )
+        if not start_task_process(task_meta["task_id"]):
+            if self.parent_window:
+                self.parent_window.show_error(f"升级压测任务启动失败: {task_name}")
+            return
 
         if self.parent_window:
             self.parent_window.show_success(f"升级压测任务已启动: {task_name}")

@@ -31,7 +31,7 @@ class DeviceQuery:
         self._siot_platform_cache = {}
         
         # 获取Session
-        self.session = session_manager.get_session(f'device_query_{env}_{username}')
+        self.session = session_manager.get_console_session(self.host, f'device_query_{username}')
         
         try:
             if use_cache:
@@ -343,7 +343,7 @@ class DeviceQuery:
             res = self.get_device_header(resolved_sn)
             data = res.get('data', {}) if res else {}
             normalized = _normalize_online_status_value(data.get('onlineStatus'), default=None)
-            return normalized == 1 if normalized is not None else None
+            return normalized == 1 if normalized in (0, 1) else None
 
         if is_siot is False:
             normalized = _normalize_online_status_value(self.get_non_siot_online_status(resolved_sn), default=None)
@@ -546,7 +546,7 @@ def _build_auth_headers(token):
 
 def _request_with_token(api_path, token, host='console.seetong.com', params=None, payload=None, method='get', retry=3):
     """在只有 token 的场景下直接发请求，不做自动登录刷新。"""
-    session = session_manager.get_session(f'device_query_{method}_direct')
+    session = session_manager.get_console_session(host, f'device_query_{method}_direct')
     url = f'https://{host}{api_path}'
     last_error = None
 
@@ -602,7 +602,7 @@ def _is_online_status(online_status):
 def wake_device(dev_id, sn, token_or_query, host='console.seetong.com', times=3):
     """唤醒设备"""
     token, host, _ = _resolve_auth_context(token_or_query, host)
-    session = session_manager.get_session('wake_device')
+    session = session_manager.get_console_session(host, 'wake_device')
     url = f'https://{host}/api/seetong-device-media-command/siot-media/command/send'
     headers = {
         "Content-Type": "application/json",
@@ -753,7 +753,7 @@ def ensure_device_online_for_upgrade(dev_id, sn, token_or_query, host='console.s
 def wake_device_smart(dev_id, sn, token_or_query, host='console.seetong.com', max_times=3):
     """智能唤醒设备：唤醒后查询状态，在线则停止，离线则继续唤醒"""
     token, host, query = _resolve_auth_context(token_or_query, host)
-    session = session_manager.get_session('wake_device_smart')
+    session = session_manager.get_console_session(host, 'wake_device_smart')
     url = f'https://{host}/api/seetong-device-media-command/siot-media/command/send'
     headers = {
         "Content-Type": "application/json",

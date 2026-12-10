@@ -161,13 +161,21 @@ def _split_xml_and_binary(data: bytes) -> Tuple[str, bytes]:
     return decode_text(xml_bytes), tail
 
 
+def _parse_pos_integer(xml_text: str, attribute: str) -> Optional[int]:
+    value = extract_xml_attr(xml_text, "POS", attribute)
+    if not value:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return -1
+
+
 def parse_device_payload(data: bytes) -> ParsedPayload:
     xml_text, tail = _split_xml_and_binary(data)
     response_param = extract_xml_element(xml_text, "RESPONSE_PARAM")
     message_body = extract_xml_element(xml_text, "MESSAGE_BODY")
-    data_len = int(extract_xml_attr(xml_text, "POS", "DataLen") or "0")
-    binary_payload = tail[:data_len] if data_len > 0 else b""
-
+    data_len = _parse_pos_integer(xml_text, "DataLen") if xml_text.endswith("</XML_TOPSEE>") else None
     return ParsedPayload(
         message_type=extract_xml_attr(xml_text, "MESSAGE_HEADER", "Msg_type"),
         msg_code=extract_xml_attr(xml_text, "MESSAGE_HEADER", "Msg_code"),
@@ -177,9 +185,9 @@ def parse_device_payload(data: bytes) -> ParsedPayload:
         message_body=message_body,
         resp_str=extract_resp_str(response_param or xml_text),
         filename=extract_xml_attr(xml_text, "POS", "Filename") or None,
-        start_pos=int(extract_xml_attr(xml_text, "POS", "StartPos") or "0"),
+        start_pos=_parse_pos_integer(xml_text, "StartPos"),
         data_len=data_len,
-        binary_payload=binary_payload,
+        binary_payload=tail if data_len is not None else b"",
     )
 
 

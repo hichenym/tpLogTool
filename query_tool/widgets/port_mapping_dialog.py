@@ -80,7 +80,7 @@ class PortMappingThread(QThread):
     
     def run(self):
         try:
-            session = SessionManager().get_session()
+            session = SessionManager().get_console_session(self.host, 'port_mapping')
             url = f"https://{self.host}/api/seetong-siot-device/console/device/operate/sendCommand"
             
             headers = {

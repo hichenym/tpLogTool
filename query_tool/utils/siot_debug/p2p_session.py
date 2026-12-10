@@ -21,6 +21,7 @@ from .config import (
     DEFAULT_TEXT_RESULT_SETTLE_S,
     PROJECT_ROOT,
     SDK_BIN_DIR,
+    SESSION_DISCONNECTED_MESSAGE,
 )
 from .models import CommandResult, DeviceCredentials, ParsedPayload, ProgressCallback
 from .protocol import decode_text, extract_printable_text, parse_device_payload
@@ -222,27 +223,6 @@ def resolve_p2p_sdk_dir(preferred: str | Path | None = None) -> Path:
     return PROJECT_ROOT / "query_tool" / "dll"
 
 
-class _P2PCommandWaiter(_CommandWaiter):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.transport_error = ""
-
-    def build_result(self) -> CommandResult:
-        if self.transport_error and not self.responses and not self.text_parts and not self.binary_chunks:
-            return CommandResult(
-                command=self.command,
-                command_kind=self.command_kind,
-                success=False,
-                display_text=self.transport_error,
-                acknowledged=False,
-                filename=self.filename,
-                received_bytes=self.received_bytes,
-                streamed_packets=self.packet_count,
-                responses=self.responses,
-            )
-        return super().build_result()
-
-
 class P2PLibraries:
     _init_lock = threading.Lock()
     _initialized = False
@@ -363,6 +343,7 @@ class P2PDeviceSession:
         self._state_lock = threading.RLock()
         self._waiter_lock = threading.Lock()
         self._connect_ready = threading.Event()
+        self.connection_lost = threading.Event()
 
         self._connected = False
         self._target_id = ""
@@ -370,7 +351,7 @@ class P2PDeviceSession:
         self._connect_auth_failed = False
         self._disconnect_reason = ""
 
-        self._active_waiter: Optional[_P2PCommandWaiter] = None
+        self._active_waiter: Optional[_CommandWaiter] = None
         self._stream_log_listener: Optional[Callable[[str], None]] = None
         self._stream_log_enabled = False
         self._interactive_command_ready = False
@@ -399,6 +380,7 @@ class P2PDeviceSession:
             self._disconnect_reason = ""
             self._connected = False
             self._connect_ready.clear()
+            self.connection_lost.clear()
             self._invalidate_interactive_command_session()
 
         self._logout_quietly()
@@ -435,6 +417,7 @@ class P2PDeviceSession:
         timeout_ms: int,
         progress_callback: Optional[ProgressCallback] = None,
         stream_log_callback: Optional[Callable[[str], None]] = None,
+        download_stream=None,
     ) -> CommandResult:
         command = command.strip()
         if not command:
@@ -446,7 +429,10 @@ class P2PDeviceSession:
         if self._should_prepare_interactive_command(command):
             self._ensure_interactive_command_session(command)
 
-        result = self._execute_p2p_command(command, timeout_ms, progress_callback, stream_log_callback)
+        result = self._execute_p2p_command(
+            command, timeout_ms, progress_callback, stream_log_callback,
+            **({"download_stream": download_stream} if download_stream is not None else {}),
+        )
         self._update_interactive_command_state(command, result)
 
         if self._should_retry_with_interactive_restart(command, result):
@@ -462,8 +448,8 @@ class P2PDeviceSession:
     def _ensure_ready(self) -> None:
         if self.device is None:
             raise SiotError("device session is not initialized")
-        if not self._connected:
-            self.connect(self.device, self._status_callback)
+        if self.connection_lost.is_set() or not self._connected:
+            raise SiotError(SESSION_DISCONNECTED_MESSAGE)
 
     @staticmethod
     def _is_interactive_start_command(command: str) -> bool:
@@ -544,17 +530,19 @@ class P2PDeviceSession:
         timeout_ms: int,
         progress_callback: Optional[ProgressCallback],
         stream_log_callback: Optional[Callable[[str], None]],
+        download_stream=None,
     ) -> CommandResult:
         if not self._target_id:
             raise SiotError("p2p session is not ready")
 
         payload = f"<cmd>{command}</cmd>".encode("gb2312", errors="ignore")
         is_file_command = is_getsystemcfg_command(command)
-        waiter = _P2PCommandWaiter(
+        waiter = _CommandWaiter(
             command=command,
             command_kind="system_log",
             expects_file=is_file_command,
             progress_callback=progress_callback,
+            download_stream=download_stream,
         )
         log_level = parse_startlogp2p_level(command)
         enable_stream_log = is_startlogp2p_command(command) and log_level is not None and log_level != 0
@@ -564,6 +552,8 @@ class P2PDeviceSession:
             self._active_waiter = waiter
 
         try:
+            if self.connection_lost.is_set():
+                raise SiotError(SESSION_DISCONNECTED_MESSAGE)
             logging.info("Executing device command via P2P Funclib: %s", _safe_log_text(command))
             ret = self.lib.FC_RemoteDiagnose(
                 self._target_id.encode("utf-8"),
@@ -574,6 +564,13 @@ class P2PDeviceSession:
             if ret != 0:
                 raise SiotError(f"FC_RemoteDiagnose failed: {ret}")
 
+            if is_file_command:
+                result = waiter.wait_for_file(timeout_ms)
+                if not result.success and not (waiter.file_finished or waiter.has_error):
+                    # Late file packets could otherwise be received by the next transfer.
+                    self._handle_disconnect(result.display_text)
+                return result
+
             deadline = time.monotonic() + timeout_ms / 1000.0
             lowered = command.lower()
 
@@ -582,9 +579,12 @@ class P2PDeviceSession:
                 waiter.event.wait(timeout=min(0.5, max(remaining, 0.0)))
                 waiter.event.clear()
 
+                if waiter.transport_error:
+                    return waiter.build_result()
+
                 if waiter.has_text():
                     settle_deadline = time.monotonic() + DEFAULT_TEXT_RESULT_SETTLE_S
-                    while time.monotonic() < settle_deadline:
+                    while time.monotonic() < settle_deadline and not waiter.transport_error:
                         settle_remaining = settle_deadline - time.monotonic()
                         waiter.event.wait(timeout=min(0.1, max(settle_remaining, 0.0)))
                         waiter.event.clear()
@@ -592,23 +592,7 @@ class P2PDeviceSession:
                     self._apply_stream_log_state(result, enable_stream_log, disable_stream_log, stream_log_callback)
                     return result
 
-                if is_file_command and waiter.file_finished:
-                    result = waiter.build_result()
-                    self._apply_stream_log_state(result, enable_stream_log, disable_stream_log, stream_log_callback)
-                    return result
-
-                if is_file_command and waiter.file_started:
-                    if time.monotonic() - waiter.last_progress >= 0.35:
-                        result = waiter.build_result()
-                        self._apply_stream_log_state(result, enable_stream_log, disable_stream_log, stream_log_callback)
-                        return result
-
-                if waiter.transport_error and not waiter.responses:
-                    result = waiter.build_result()
-                    self._apply_stream_log_state(result, enable_stream_log, disable_stream_log, stream_log_callback)
-                    return result
-
-                if not is_file_command and waiter.has_ack_only():
+                if waiter.has_ack_only():
                     settle_s = DEFAULT_EMPTY_RESULT_SETTLE_S
                     if lowered == "syscmd start":
                         settle_s = DEFAULT_TEXT_RESULT_SETTLE_S
@@ -716,6 +700,8 @@ class P2PDeviceSession:
                 return 0
 
             if msg_type == TPS_MSG_P2P_CONNECT_OK:
+                if self.connection_lost.is_set() or not self._target_id:
+                    return 0
                 self._connected = True
                 self._connect_error = ""
                 self._disconnect_reason = ""
@@ -743,6 +729,8 @@ class P2PDeviceSession:
         message = (message or "").strip() or "P2P连接已断开"
         if self._connect_error and _is_generic_disconnect_message(message):
             message = self._connect_error
+        if self._connected:
+            self.connection_lost.set()
         self._connected = False
         self._connect_error = message
         self._connect_auth_failed = authentication_failure
@@ -752,8 +740,7 @@ class P2PDeviceSession:
         with self._waiter_lock:
             waiter = self._active_waiter
         if waiter is not None:
-            waiter.transport_error = message
-            waiter.event.set()
+            waiter.set_transport_error(message)
         logging.warning("P2P transport disconnected: %s", message)
 
     def _on_log(self, level, message_ptr) -> None:
@@ -835,12 +822,11 @@ class P2PDeviceSession:
             waiter = self._active_waiter
             self._active_waiter = None
         if waiter is not None:
-            waiter.transport_error = self._disconnect_reason or "连接已断开"
-            waiter.event.set()
+            waiter.set_transport_error(self._disconnect_reason or "连接已断开")
 
-        self._logout_quietly()
         self._connected = False
         self._target_id = ""
+        self._logout_quietly()
         self._connect_error = ""
         self._connect_auth_failed = False
         self._disconnect_reason = ""

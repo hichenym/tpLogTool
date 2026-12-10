@@ -227,7 +227,6 @@ def run_task(task_id: str) -> int:
     try:
         update_task(
             task_id,
-            pid=os.getpid(),
             progress_total=total_cycles,
             progress_text=f"任务开始，共 {len(devices)} 台设备，{total_cycles} 轮",
         )

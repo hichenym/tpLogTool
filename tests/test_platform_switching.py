@@ -1,5 +1,7 @@
 import base64
 import os
+import tempfile
+import threading
 import types
 import unittest
 from unittest import mock
@@ -8,7 +10,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PyQt5.QtCore import Qt, QPoint
 from PyQt5.QtTest import QSignalSpy, QTest
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QDialog, QPushButton
 
 from query_tool.utils import config
 from query_tool.utils.config import AccountConfig, SeetongAccountConfig
@@ -253,12 +255,142 @@ class PlatformRoutingTests(unittest.TestCase):
         page = types.SimpleNamespace(is_environment_busy=lambda: False, on_environment_changed=mock.Mock())
         widget = EnvironmentSwitch(env='test')
         window = types.SimpleNamespace(environment_switch=widget, pages=[page], findChildren=lambda kind: [], on_page_status_message=mock.Mock())
-        with mock.patch.object(main, 'config_manager', manager), mock.patch.object(main, 'count_running_tasks', return_value=0), mock.patch.object(manager, '_set_value', return_value=False):
+        with (
+            mock.patch.object(main, 'config_manager', manager),
+            mock.patch.object(main, 'count_running_tasks', return_value=0),
+            mock.patch.object(manager, '_set_value', return_value=False),
+            mock.patch.object(main.session_manager, 'close_environment') as close_pools,
+            mock.patch.object(main, 'clear_environment_cache') as clear_credentials,
+            mock.patch.object(main, 'clear_device_context_cache') as clear_context,
+        ):
             main.MainWindow.on_environment_changed(window, 'test')
+        close_pools.assert_not_called()
+        clear_credentials.assert_not_called()
+        clear_context.assert_not_called()
         self.assertEqual('pro', manager.get_active_environment())
         self.assertEqual('pro', widget.environment())
         page.on_environment_changed.assert_not_called()
         self.assertEqual('error', window.on_page_status_message.call_args.args[1])
+        widget.close()
+
+    def test_switch_in_both_directions_releases_only_previous_platform(self):
+        from query_tool import main
+        from query_tool.utils import runtime_credential_cache as credentials
+        from query_tool.utils.environment import console_host
+        from query_tool.utils.siot_debug import service
+
+        manager = MemoryConfig()
+        page = types.SimpleNamespace(is_environment_busy=lambda: False, on_environment_changed=mock.Mock(), on_page_show=mock.Mock())
+        widget = EnvironmentSwitch()
+        window = types.SimpleNamespace(environment_switch=widget, pages=[page], findChildren=lambda kind: [],
+                                       stacked_widget=types.SimpleNamespace(currentIndex=lambda: 0),
+                                       setWindowTitle=mock.Mock(), on_page_status_message=mock.Mock())
+        pools = main.session_manager
+        account_cache = {(env, "account"): {} for env in ("pro", "test")}
+        cloud_cache = {(env, "cloud"): {} for env in ("pro", "test")}
+        contexts = {env: {"context": {"env": env}} for env in ("pro", "test")}
+        with (
+            mock.patch.object(main, 'config_manager', manager),
+            mock.patch.object(main, 'count_running_tasks', return_value=0),
+            mock.patch.object(pools, '_sessions', {}),
+            mock.patch.object(credentials, '_device_query_cache', account_cache),
+            mock.patch.object(credentials, '_cloud_credentials_cache', cloud_cache),
+            mock.patch.object(service, '_DEVICE_CONTEXT_CACHE', contexts),
+        ):
+            shared = [pools.get_session(key) for key in ("firmware", "gitlab")]
+            keys = ("device_query_account", "device_query_get_direct", "wake_device", "wake_device_smart", "upgrade", "reboot", "port_mapping")
+            platform_pools = {env: [pools.get_console_session(console_host(env), key) for key in keys] for env in ("pro", "test")}
+            for session in [*shared, *platform_pools["pro"], *platform_pools["test"]]:
+                session.close = mock.Mock(wraps=session.close)
+            main.MainWindow.on_environment_changed(window, 'test')
+            for session in platform_pools["pro"]:
+                session.close.assert_called_once()
+            for session in [*shared, *platform_pools["test"]]:
+                session.close.assert_not_called()
+            self.assertEqual({("test", "account")}, set(account_cache))
+            self.assertEqual({("test", "cloud")}, set(cloud_cache))
+            self.assertEqual({"test"}, set(contexts))
+            self.assertEqual(platform_pools["test"], [pools.get_console_session(console_host("test"), key) for key in keys])
+
+            main.MainWindow.on_environment_changed(window, 'pro')
+            for session in platform_pools["test"]:
+                session.close.assert_called_once()
+            for session in shared:
+                session.close.assert_not_called()
+            self.assertFalse(account_cache or cloud_cache or contexts)
+            self.assertIsNot(platform_pools["pro"][0], pools.get_console_session(console_host("pro"), keys[0]))
+            self.assertEqual('pro', manager.get_active_environment())
+            pools.close_all()
+        widget.close()
+
+    def test_hidden_device_dialog_worker_blocks_platform_switch(self):
+        from query_tool import main
+        manager = MemoryConfig()
+        widget = EnvironmentSwitch(env='test')
+        hidden_dialog = types.SimpleNamespace(
+            isVisible=lambda: False,
+            thread_mgr=types.SimpleNamespace(has_running_threads=lambda: True),
+        )
+        window = types.SimpleNamespace(environment_switch=widget, pages=[], findChildren=lambda kind: [hidden_dialog],
+                                       on_page_status_message=mock.Mock())
+        with mock.patch.object(main, 'config_manager', manager), mock.patch.object(main, 'count_running_tasks', return_value=0):
+            main.MainWindow.on_environment_changed(window, 'test')
+        self.assertEqual('pro', manager.get_active_environment())
+        self.assertEqual('pro', widget.environment())
+        widget.close()
+
+    def test_canceled_export_blocks_switch_until_request_exits(self):
+        from query_tool import main
+        from query_tool.pages.error_record_page import ErrorRecordPage
+        from query_tool.utils import error_record_api
+
+        manager = MemoryConfig()
+        page = ErrorRecordPage()
+        started = threading.Event()
+        release = threading.Event()
+        widget = EnvironmentSwitch()
+        window = types.SimpleNamespace(environment_switch=widget, pages=[page], findChildren=page.findChildren,
+                                       stacked_widget=types.SimpleNamespace(currentIndex=lambda: 0),
+                                       setWindowTitle=mock.Mock(), on_page_status_message=mock.Mock())
+
+        def blocking_request(*args, **kwargs):
+            started.set()
+            release.wait(5)
+            return [], 1, 1, 0
+
+        with (
+            tempfile.TemporaryDirectory() as output_dir,
+            mock.patch.object(main, 'config_manager', manager),
+            mock.patch.object(main, 'count_running_tasks', return_value=0),
+            mock.patch.object(main.session_manager, 'close_environment'),
+            mock.patch.object(main, 'clear_environment_cache'),
+            mock.patch.object(main, 'clear_device_context_cache'),
+            mock.patch.object(error_record_api, '_make_device_query'),
+            mock.patch.object(error_record_api, 'fetch_error_records', side_effect=blocking_request),
+            mock.patch.object(page, 'on_page_show'),
+        ):
+            page._start_full_export(os.path.join(output_dir, 'export.csv'), 'csv')
+            thread = page._export_thread
+            try:
+                self.assertTrue(started.wait(2))
+                dialog = page.findChild(QDialog)
+                QTest.mouseClick(dialog.findChild(QPushButton), Qt.LeftButton)
+                self.assertFalse(dialog.isVisible())
+                self.assertTrue(page.is_environment_busy())
+                page._start_full_export(os.path.join(output_dir, 'second.csv'), 'csv')
+                self.assertIs(thread, page._export_thread)
+                main.MainWindow.on_environment_changed(window, 'test')
+                self.assertEqual('pro', manager.get_active_environment())
+                self.assertFalse(os.path.exists(os.path.join(output_dir, 'export.csv')))
+            finally:
+                release.set()
+                self.assertTrue(thread.wait(2000))
+                self.app.processEvents()
+            self.assertIsNone(page._export_thread)
+            self.assertFalse(page.is_environment_busy())
+            main.MainWindow.on_environment_changed(window, 'test')
+            self.assertEqual('test', manager.get_active_environment())
+        page.close()
         widget.close()
 
     def test_metadata_thread_keeps_its_starting_environment(self):

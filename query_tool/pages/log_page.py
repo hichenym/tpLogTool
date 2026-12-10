@@ -9,7 +9,6 @@ import re
 import json
 import locale
 import queue
-import subprocess
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -40,16 +39,14 @@ from PyQt5.QtWidgets import (
 from .base_page import BasePage
 from .page_registry import register_page
 from query_tool.utils import StyleManager, config_manager, get_account_config, get_seetong_account_config
-from query_tool.utils.internal_launch import build_internal_command
 from query_tool.utils.logger import logger
 from query_tool.utils.siot_debug import (
-    CloudCredentialPrefetcher,
     DEFAULT_COMMAND_TIMEOUT_MS,
-    build_connect_payload,
+    SessionProcess,
+    build_lookup_payload,
     is_getsystemcfg_command,
     is_syscmd_family_command,
 )
-from query_tool.utils.siot_debug.service import resolve_device_credentials
 from query_tool.utils.theme_manager import t
 from query_tool.widgets import PlainTextEdit, prompt_configure_account
 
@@ -180,8 +177,6 @@ class BatchLogFetchThread(QThread):
         self._stop_event = threading.Event()
         self._process_lock = threading.Lock()
         self._active_processes = set()
-        self._executor = None
-        self._cloud_prefetcher = CloudCredentialPrefetcher(seetong_username, seetong_password, env=env)
 
     def cancel(self):
         self._stop_event.set()
@@ -189,14 +184,9 @@ class BatchLogFetchThread(QThread):
             processes = list(self._active_processes)
         for process in processes:
             try:
-                self._terminate_process_nowait(process)
-            except Exception:
-                pass
-        if self._executor is not None:
-            try:
-                self._executor.shutdown(wait=False, cancel_futures=True)
-            except Exception:
-                pass
+                process.stop()
+            except Exception as exc:
+                logger.warning(f"终止日志连接失败: {exc}")
 
     def run(self):
         started_at = time.monotonic()
@@ -206,9 +196,7 @@ class BatchLogFetchThread(QThread):
         failed_devices = 0
         total_files = 0
 
-        self._cloud_prefetcher.start()
         executor = ThreadPoolExecutor(max_workers=self.max_workers)
-        self._executor = executor
         pending_futures = set()
         try:
             pending_futures = {
@@ -233,18 +221,12 @@ class BatchLogFetchThread(QThread):
         except Exception as exc:
             if self._stop_event.is_set():
                 return
+            self.cancel()
             logger.error(f"批量拉日志失败: {exc}")
             self.error_signal.emit(str(exc))
             return
         finally:
-            if self._stop_event.is_set():
-                for future in pending_futures:
-                    future.cancel()
-            try:
-                executor.shutdown(wait=False, cancel_futures=True)
-            except Exception:
-                pass
-            self._executor = None
+            executor.shutdown(wait=True, cancel_futures=True)
 
         if self._stop_event.is_set():
             self.summary_ready.emit(
@@ -305,89 +287,10 @@ class BatchLogFetchThread(QThread):
             total_commands=total_commands,
             downloaded_file_count=downloaded_file_count,
         )
-        try:
-            credentials, _ = resolve_device_credentials(
-                sn,
-                self.env,
-                self.device_username,
-                self.device_password,
-            )
-        except Exception as exc:
-            if self._stop_event.is_set():
-                return self._build_cancelled_result(
-                    sn,
-                    success_count,
-                    failed_count,
-                    downloaded_file_count,
-                    file_entries,
-                )
-            normalized_message = self._normalize_error_detail(str(exc))
-            detail_message = "设备离线" if self._is_device_offline_message(normalized_message) else normalized_message
-            status_text = self._map_failure_status(normalized_message)
-            self._emit_device(
-                sn,
-                status_text,
-                success_count,
-                failed_count + 1,
-                file_entries,
-                detail_message,
-                total_commands=total_commands,
-                downloaded_file_count=downloaded_file_count,
-            )
-            return {
-                "sn": sn,
-                "status": status_text,
-                "success_count": success_count,
-                "failed_count": failed_count + 1,
-                "downloaded_file_count": downloaded_file_count,
-                "total_commands": total_commands,
-                "files": file_entries,
-                "detail": detail_message,
-            }
-
-        if self._stop_event.is_set():
-            self._emit_device(
-                sn,
-                "已取消",
-                success_count,
-                failed_count,
-                file_entries,
-                "已取消",
-                total_commands=total_commands,
-                downloaded_file_count=downloaded_file_count,
-            )
-            return {
-                "sn": sn,
-                "status": "已取消",
-                "success_count": success_count,
-                "failed_count": failed_count,
-                "downloaded_file_count": downloaded_file_count,
-                "total_commands": total_commands,
-                "files": file_entries,
-                "detail": "已取消",
-            }
-
-        self._emit_device(
-            sn,
-            "连接设备中",
-            success_count,
-            failed_count,
-            file_entries,
-            "正在登录设备",
-            total_commands=total_commands,
-            downloaded_file_count=downloaded_file_count,
-        )
         process = None
         event_queue = None
         try:
-            prefetched_cloud_credentials = None
-            protocol = str(credentials.protocol or "").strip().lower()
-            if protocol != "p2p":
-                prefetched_cloud_credentials = self._cloud_prefetcher.get(require=protocol == "siot")
-            process, event_queue = self._start_process(
-                credentials,
-                prefetched_cloud_credentials=prefetched_cloud_credentials,
-            )
+            process, event_queue = self._start_process(sn)
             self._wait_for_connect(
                 event_queue,
                 status_callback=lambda text: self._on_connect_status(
@@ -444,6 +347,13 @@ class BatchLogFetchThread(QThread):
                 except Exception as exc:
                     failed_count += 1
                     details.append(f"{command}: {exc}")
+                    # The helper may still be finishing this command. Do not read its
+                    # eventual response as the result of another command.
+                    remaining = total_commands - index
+                    if remaining and not self._stop_event.is_set():
+                        failed_count += remaining
+                        details.append(f"其余 {remaining} 条命令未执行")
+                    break
 
                 self._emit_device(
                     sn,
@@ -495,25 +405,20 @@ class BatchLogFetchThread(QThread):
                 "detail": "\n".join(detail_lines),
             }
         finally:
-            if process is not None and connected_ok:
+            if process is not None:
                 try:
-                    self._emit_device(
-                        sn,
-                        "正在注销",
-                        success_count,
-                        failed_count,
-                        file_entries,
-                        "\n".join(details) or "正在断开设备连接",
-                        total_commands=total_commands,
-                        downloaded_file_count=downloaded_file_count,
-                    )
-                    self._send_payload(process, {"action": "disconnect"})
-                    self._drain_until_disconnected(event_queue, timeout_s=2.5)
+                    if connected_ok and not self._stop_event.is_set() and process.poll() is None:
+                        self._emit_device(
+                            sn, "正在注销", success_count, failed_count, file_entries,
+                            "\n".join(details) or "正在断开设备连接",
+                            total_commands=total_commands, downloaded_file_count=downloaded_file_count,
+                        )
+                        process.send({"action": "disconnect"})
+                        self._drain_until_disconnected(event_queue, timeout_s=2.5)
                 except Exception as exc:
                     logger.warning(f"关闭日志设备子进程失败 {sn}: {exc}")
                 finally:
-                    self._close_process(process)
-                    time.sleep(0.05)
+                    self._close_process(process, grace=1 if connected_ok else 0)
 
         if self._stop_event.is_set():
             return self._build_cancelled_result(
@@ -607,44 +512,34 @@ class BatchLogFetchThread(QThread):
             return command
         return f"GetSystemCfg {command}"
 
-    def _start_process(self, credentials, prefetched_cloud_credentials=None):
-        process = subprocess.Popen(
-            build_internal_command("--siot-subprocess-runner"),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=False,
-            bufsize=1,
-        )
+    def _start_process(self, sn):
+        process = SessionProcess()
         event_queue = queue.Queue()
-        reader = threading.Thread(
-            target=self._read_process_output,
-            args=(process, event_queue),
-            name=f"log-fetch-{credentials.sn}",
-            daemon=True,
-        )
-        reader.start()
-        with self._process_lock:
-            self._active_processes.add(process)
-        self._send_payload(
-            process,
-            build_connect_payload(
-                device_credentials=credentials,
-                cloud_username=self.seetong_username,
-                cloud_password=self.seetong_password,
-                prefetched_cloud_credentials=prefetched_cloud_credentials,
-            ),
-        )
+        try:
+            with self._process_lock:
+                if self._stop_event.is_set():
+                    raise RuntimeError("任务已取消")
+                self._active_processes.add(process)
+            process.start_reader(self._read_process_output, event_queue)
+            process.send(build_lookup_payload(
+                sn, self.env, self.device_username, self.device_password,
+                self.seetong_username, self.seetong_password,
+            ))
+        except Exception:
+            self._close_process(process)
+            raise
         return process, event_queue
 
     def _wait_for_connect(self, event_queue, status_callback=None):
-        deadline = time.monotonic() + 35.0
+        deadline = time.monotonic() + 120.0
         last_status = ""
         saw_wakeup = False
         while time.monotonic() < deadline:
             event = self._get_next_event(event_queue, max(0.1, deadline - time.monotonic()))
             event_name = event.get("event")
-            if event_name == "status":
+            if event_name in ("status", "lookup_done"):
+                if event_name == "lookup_done":
+                    deadline = time.monotonic() + 120.0
                 last_status = str(event.get("message") or "")
                 if "唤醒" in last_status:
                     saw_wakeup = True
@@ -674,6 +569,7 @@ class BatchLogFetchThread(QThread):
         raise RuntimeError(last_status or "登录设备超时")
 
     def _run_command(self, process, event_queue, command: str):
+        is_download = is_getsystemcfg_command(command)
         self._send_payload(
             process,
             {
@@ -681,10 +577,13 @@ class BatchLogFetchThread(QThread):
                 "command": command,
                 "timeout_ms": self.timeout_ms,
                 "download_root": self.download_root,
+                "staging_dir": process.staging_directory(self.download_root) if is_download else "",
             },
         )
 
-        deadline = time.monotonic() + (self.timeout_ms / 1000.0) + 5.0
+        wait_seconds = self.timeout_ms / 1000.0 + 5.0
+        deadline = time.monotonic() + wait_seconds
+        received_bytes = 0
         message = ""
         saved_file = ""
         failed_message = ""
@@ -692,27 +591,34 @@ class BatchLogFetchThread(QThread):
         while time.monotonic() < deadline:
             event = self._get_next_event(event_queue, max(0.1, deadline - time.monotonic()))
             event_name = event.get("event")
-            if event_name in ("status", "progress"):
+            if event_name == "progress":
+                progress_bytes = int(event.get("received_bytes") or 0)
+                if is_download and progress_bytes > received_bytes:
+                    received_bytes = progress_bytes
+                    deadline = time.monotonic() + wait_seconds
+                continue
+            if event_name == "status":
                 continue
             if event_name == "output":
                 current = str(event.get("message") or "")
-                if current.startswith("文件已下载到:"):
-                    saved_path = current.split(":", 1)[1].strip()
+                saved_path = event.get("saved_file")
+                if is_download and saved_path:
                     saved_file = str(Path(saved_path).name)
-                    message = current
-                elif current:
+                if current:
                     message = current
                 continue
             if event_name == "command_failed":
                 failed_message = str(event.get("message") or "执行失败")
-                if is_getsystemcfg_command(command) and self._is_missing_file_message(failed_message):
+                if is_download and self._is_missing_file_message(failed_message):
                     missing_file = self._resolve_requested_name(command)
                 continue
             if event_name == "command_finished":
+                if is_download and not (saved_file or failed_message):
+                    failed_message = "文件下载未完成"
                 return {
                     "success": not bool(failed_message),
                     "message": failed_message or message,
-                    "saved_file": saved_file,
+                    "saved_file": "" if failed_message else saved_file,
                     "missing_file": missing_file,
                 }
             if event_name == "disconnected":
@@ -732,51 +638,14 @@ class BatchLogFetchThread(QThread):
 
     @staticmethod
     def _send_payload(process, payload: dict):
-        if process is None or process.stdin is None:
-            raise RuntimeError("日志子进程未启动")
-        data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-        process.stdin.write(data)
-        process.stdin.flush()
+        process.send(payload)
 
-    def _close_process(self, process):
-        if process is None:
-            return
+    def _close_process(self, process, grace=0):
         try:
-            if process.stdin:
-                try:
-                    process.stdin.close()
-                except Exception:
-                    pass
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-        except Exception:
-            pass
-        finally:
-            with self._process_lock:
-                self._active_processes.discard(process)
-
-    def _terminate_process_nowait(self, process):
-        if process is None:
-            return
-        try:
-            if process.stdin:
-                try:
-                    process.stdin.close()
-                except Exception:
-                    pass
-            if process.poll() is None:
-                try:
-                    process.terminate()
-                except Exception:
-                    pass
-            if process.poll() is None:
-                try:
-                    process.kill()
-                except Exception:
-                    pass
-        finally:
+            process.close(grace=grace)
+        except Exception as exc:
+            logger.warning(f"回收日志进程失败: {exc}")
+        else:
             with self._process_lock:
                 self._active_processes.discard(process)
 

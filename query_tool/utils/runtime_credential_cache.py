@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Dict, Optional
 
 from query_tool.utils.config import config_manager
 from query_tool.utils.device_query import DeviceQuery
+from query_tool.utils.environment import normalize_environment
 
 if TYPE_CHECKING:
     from query_tool.utils.siot_debug.models import CloudCredentials
@@ -16,16 +17,25 @@ DEVICE_QUERY_TTL_S = 90 * 60
 SEETONG_CLOUD_CACHE_TTL_S = 60 * 60
 
 _cache_lock = threading.RLock()
-_device_query_cache: Dict[str, dict] = {}
-_cloud_credentials_cache: Dict[str, dict] = {}
+_device_query_cache: Dict[tuple[str, str], dict] = {}
+_cloud_credentials_cache: Dict[tuple[str, str], dict] = {}
 
 
-def _account_key(env: str, username: str, password: str) -> str:
-    return config_manager._build_scoped_key("runtime_account", env, username, password)
+def clear_environment_cache(env: str) -> None:
+    env = normalize_environment(env)
+    with _cache_lock:
+        for cache in (_device_query_cache, _cloud_credentials_cache):
+            for key in list(cache):
+                if key[0] == env:
+                    del cache[key]
 
 
-def _cloud_key(username: str, password: str, env: str = 'pro') -> str:
-    return config_manager._build_scoped_key("runtime_cloud", env, username, password)
+def _account_key(env: str, username: str, password: str) -> tuple[str, str]:
+    return normalize_environment(env), config_manager._build_scoped_key("runtime_account", env, username, password)
+
+
+def _cloud_key(username: str, password: str, env: str = 'pro') -> tuple[str, str]:
+    return normalize_environment(env), config_manager._build_scoped_key("runtime_cloud", env, username, password)
 
 
 def get_shared_device_query(

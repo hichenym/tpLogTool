@@ -1,10 +1,13 @@
 import os
+import sys
+import textwrap
 import unittest
 from unittest import mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PyQt5.QtTest import QSignalSpy
+from PyQt5.QtCore import QProcess
 from PyQt5.QtWidgets import QApplication
 
 from query_tool.pages.device_status_page import DeviceStatusPage
@@ -29,6 +32,7 @@ class DeviceQueryResultDeliveryTests(unittest.TestCase):
         self.addCleanup(self.env_patch.stop)
         self.page = DeviceStatusPage()
         self.addCleanup(self.page.deleteLater)
+        self.addCleanup(self.page.cleanup)
         self.page.phone_input.setCurrentText('example-account')
 
     @staticmethod
@@ -100,6 +104,123 @@ class DeviceQueryResultDeliveryTests(unittest.TestCase):
         self.page.on_single_result(0, None)
         self.assertTrue(messages)
         self.assertIn('数据为空', messages[-1][0])
+
+    def test_cancel_both_lookup_buttons_and_reuse_process_after_exit(self):
+        blocked_query = textwrap.dedent("""
+            import json
+            import sys
+            import threading
+            from concurrent.futures import ThreadPoolExecutor
+
+            def send(name, *args):
+                print(json.dumps({"name": name, "args": args}), flush=True)
+
+            request = json.loads(sys.stdin.buffer.readline())
+            started = threading.Event()
+            def block():
+                started.set()
+                threading.Event().wait()
+
+            with ThreadPoolExecutor() as executor:
+                executor.submit(block)
+                started.wait()
+                if request["kind"] == "device":
+                    send("init")
+                    send("item", 0, {"sn": "SN-1", "id": "101", "env": "pro"})
+                send("progress", "request blocked")
+        """)
+        process = self.page._lookup_process
+        for kind, button, other in (
+            ("device", self.page.query_btn, self.page.phone_query_btn),
+            ("account", self.page.phone_query_btn, self.page.query_btn),
+        ):
+            with self.subTest(kind=kind), mock.patch(
+                "query_tool.utils.device_query_process.build_internal_command",
+                return_value=[sys.executable, "-c", blocked_query],
+            ), mock.patch("query_tool.pages.device_status_page.get_account_config", return_value=("pro", "user", "password")):
+                self.page.sn_input.setPlainText("SN-1\nSN-2")
+                self.page.id_input.clear()
+                self.page.phone_input.setCurrentText("example-account")
+                messages = QSignalSpy(self.page.status_message)
+                finished = QSignalSpy(process.query_finished)
+                button.click()
+                self.assertEqual("取消", button.text())
+                self.assertTrue(button.isEnabled())
+                self.assertFalse(other.isEnabled())
+                self.assertTrue(self.page.is_environment_busy())
+                self.assertTrue(messages.wait(3000))
+                self.assertEqual("request blocked", messages[-1][0])
+                self.assertGreater(process.processId(), 0)
+                button.click()
+                process.result_event.emit("item", [1, {"sn": "LATE"}])
+                if not finished:
+                    self.assertTrue(finished.wait(3000))
+                self.assertEqual(QProcess.NotRunning, process.state())
+                self.assertEqual(0, process.processId())
+                self.assertFalse(self.page.is_environment_busy())
+                self.assertEqual("设备查询" if kind == "device" else "账号查询", button.text())
+                self.assertTrue(button.isEnabled())
+                self.assertTrue(other.isEnabled())
+                self.assertEqual("已取消查询", messages[-1][0])
+                self.assertEqual(1 if kind == "device" else 0, self.page.result_table.rowCount())
+                if kind == "device":
+                    self.assertEqual("SN-1", self.page.result_table.item(0, 3).text())
+                    self.assertEqual("SN-1\nSN-2", self.page.sn_input.toPlainText())
+
+    def test_lookup_start_failure_restores_buttons(self):
+        with mock.patch("query_tool.utils.device_query_process.build_internal_command", return_value=["missing-query-worker.exe"]), mock.patch(
+            "query_tool.pages.device_status_page.get_account_config", return_value=("pro", "user", "password")
+        ):
+            messages = QSignalSpy(self.page.status_message)
+            finished = QSignalSpy(self.page._lookup_process.query_finished)
+            self.page.phone_query_btn.click()
+            if not finished:
+                self.assertTrue(finished.wait(3000))
+            self.assertIn("无法启动查询进程", messages[-1][0])
+            self.assertEqual("账号查询", self.page.phone_query_btn.text())
+            self.assertTrue(self.page.phone_query_btn.isEnabled())
+            self.assertTrue(self.page.query_btn.isEnabled())
+
+    def test_cancel_on_start_then_complete_a_new_lookup(self):
+        query = textwrap.dedent("""
+            import sys
+            from unittest.mock import patch
+            from query_tool.utils.siot_debug.internal_cli import dispatch_internal_command
+
+            with patch("query_tool.utils.workers.DeviceQuery") as query:
+                api = query.return_value
+                api.init_error = None
+                api.get_device_info.return_value = {"data": {"records": []}}
+                api.get_user_by_account.return_value = {"data": {"records": [{"id": "100"}]}}
+                api.get_user_bind_devices.return_value = {"data": [{"deviceSn": "SN-2"}]}
+                api.get_device_status_snapshot.return_value = {}
+                api.get_device_header.return_value = {}
+                raise SystemExit(dispatch_internal_command(sys.argv[1:]))
+        """)
+        with mock.patch(
+            "query_tool.utils.device_query_process.build_internal_command",
+            return_value=[sys.executable, "-c", query, "--device-query-runner"],
+        ), mock.patch("query_tool.pages.device_status_page.get_account_config", return_value=("pro", "user", "password")):
+            process = self.page._lookup_process
+            self.page.sn_input.setPlainText("SN-1")
+            messages = QSignalSpy(self.page.status_message)
+            finished = QSignalSpy(process.query_finished)
+            self.page.query_btn.click()
+            self.page.query_btn.click()
+            if not finished:
+                self.assertTrue(finished.wait(3000))
+            self.assertEqual("已取消查询", messages[-1][0])
+            self.assertEqual(QProcess.NotRunning, process.state())
+            self.page.query_btn.click()
+            self.assertTrue(finished.wait(5000))
+            self.assertIn("查询完成", messages[-1][0])
+            self.assertEqual("SN-1", self.page.result_table.item(0, 3).text())
+            self.assertEqual("设备查询", self.page.query_btn.text())
+            self.page.phone_query_btn.click()
+            self.assertTrue(finished.wait(5000))
+            self.assertIn("账号查询完成", messages[-1][0])
+            self.assertEqual("SN-2", self.page.result_table.item(0, 3).text())
+            self.assertEqual("账号查询", self.page.phone_query_btn.text())
 
 
 if __name__ == '__main__':

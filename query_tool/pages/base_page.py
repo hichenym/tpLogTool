@@ -31,7 +31,7 @@ class BasePage(QWidget):
         if any(getattr(self, name, False) for name in ('connected', 'connecting', 'canceling_connect', 'fetch_running', '_meta_loading')):
             return True
         manager = getattr(self, 'thread_mgr', None)
-        if manager and any(manager.is_running(name) for name in list(manager.threads)):
+        if manager and manager.has_running_threads():
             return True
         for name in ('_query_thread', '_export_thread'):
             thread = getattr(self, name, None)

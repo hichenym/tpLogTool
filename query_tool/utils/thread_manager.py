@@ -11,6 +11,7 @@ class ThreadManager:
     
     def __init__(self):
         self.threads = {}  # {name: thread}
+        self._retired_threads = set()
     
     def add(self, name, thread):
         """
@@ -22,12 +23,14 @@ class ThreadManager:
         """
         # 如果已存在同名线程，先停止
         if name in self.threads:
-            self.stop(name)
+            self.stop(name, force=False)
+            if self.is_running(name):
+                self._retired_threads.add(self.threads[name])
         
         self.threads[name] = thread
         
-        # 线程完成后自动清理
-        thread.finished.connect(lambda *args, expected=thread: self._on_thread_finished(name, expected))
+        # 使用 QThread 的退出信号，避免把同名的业务结果信号当成线程退出。
+        QThread.finished.__get__(thread).connect(lambda: self._on_thread_finished(name, thread))
         
         logger.debug(f"添加线程: {name}")
         return thread
@@ -43,6 +46,7 @@ class ThreadManager:
         """清理线程"""
         thread = self.threads.get(name)
         if expected is not None and thread is not expected:
+            self._retired_threads.discard(expected)
             return
         if thread:
             try:
@@ -74,13 +78,14 @@ class ThreadManager:
         thread = self.threads.get(name)
         if not thread:
             return
-        
+
+        self._stop_thread(thread, name, wait_ms, force)
+        self.cleanup(name)
+
+    @staticmethod
+    def _stop_thread(thread, name, wait_ms, force):
         try:
-            # 检查线程是否还在运行（可能已被deleteLater删除）
             if not thread.isRunning():
-                # 线程已停止，直接清理
-                if name in self.threads:
-                    del self.threads[name]
                 return
             
             # 调用线程的stop方法（如果有）
@@ -103,8 +108,6 @@ class ThreadManager:
         except RuntimeError as e:
             # 线程对象已被删除
             logger.debug(f"线程 {name} 已被删除: {e}")
-            if name in self.threads:
-                del self.threads[name]
         except Exception as e:
             logger.error(f"停止线程失败 {name}: {e}")
     
@@ -113,7 +116,10 @@ class ThreadManager:
         logger.info(f"停止所有线程，共 {len(self.threads)} 个")
         for name in list(self.threads.keys()):
             self.stop(name, wait_ms, force)
-    
+        for thread in list(self._retired_threads):
+            self._stop_thread(thread, "旧任务", wait_ms, force)
+        self.has_running_threads()
+
     def cleanup(self, name):
         """清理已完成的线程"""
         thread = self.threads.get(name)
@@ -150,6 +156,18 @@ class ThreadManager:
                 del self.threads[name]
             return False
     
+    def has_running_threads(self):
+        running = any(self.is_running(name) for name in list(self.threads))
+        for thread in list(self._retired_threads):
+            try:
+                if thread.isRunning():
+                    running = True
+                    continue
+            except RuntimeError:
+                pass
+            self._retired_threads.discard(thread)
+        return running
+
     def count(self):
         """获取线程数量"""
         return len(self.threads)

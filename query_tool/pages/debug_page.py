@@ -7,7 +7,7 @@ import locale
 from pathlib import Path
 import time
 
-from PyQt5.QtCore import QEvent, QMetaObject, QMimeData, QPoint, QRect, QSize, QThread, QTimer, Qt, QUrl, pyqtSignal
+from PyQt5.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, QThread, QTimer, Qt, QUrl, pyqtSignal
 from PyQt5.QtGui import QColor, QDesktopServices, QDrag, QIcon, QImage, QKeySequence, QPixmap, QTextCharFormat, QTextCursor
 from PyQt5.QtWidgets import (
     QApplication,
@@ -37,6 +37,7 @@ from query_tool.utils import StyleManager, config_manager, get_account_config, g
 from query_tool.utils.theme_manager import t
 from query_tool.utils.siot_debug import (
     DEFAULT_COMMAND_TIMEOUT_MS,
+    SESSION_DISCONNECTED_MESSAGE,
     SiotDebugWorker,
     is_getsystemcfg_command,
     is_startlogp2p_command,
@@ -1451,6 +1452,7 @@ class DebugPage(BasePage):
         self.worker_thread = QThread(self)
         self.worker = SiotDebugWorker()
         self.worker.moveToThread(self.worker_thread)
+        self.worker_thread.finished.connect(self.worker.deleteLater)
 
         self.request_connect.connect(self.worker.connect_with_accounts)
         self.request_command.connect(self.worker.execute_command)
@@ -1459,6 +1461,7 @@ class DebugPage(BasePage):
         self.worker.status_message.connect(self.on_worker_status_message)
         self.worker.connected.connect(self.on_connected)
         self.worker.connect_failed.connect(self.on_connect_failed)
+        self.worker.connect_cancelled.connect(self.on_connect_cancelled)
         self.worker.disconnected.connect(self.on_disconnected)
         self.worker.command_output.connect(self.append_output)
         self.worker.stream_log_output.connect(self.append_stream_log_output)
@@ -1619,6 +1622,7 @@ class DebugPage(BasePage):
             return
 
         self.set_connecting_state(True)
+        self.worker.prepare_connect()
         self.request_connect.emit(
             sn,
             env,
@@ -1676,6 +1680,10 @@ class DebugPage(BasePage):
         self.canceling_connect = True
         self.update_connect_button()
         self.worker.cancel_pending_connect()
+
+    def on_connect_cancelled(self):
+        if not self.canceling_connect:
+            return
         self.connecting = False
         self.canceling_connect = False
         self.current_context = {}
@@ -2248,7 +2256,10 @@ class DebugPage(BasePage):
         self.show_error(failure_message)
 
     def on_disconnected(self, message):
-        disconnected_message = self._format_connect_result_message(message or "连接已断开")
+        disconnected_message = (
+            message if message == SESSION_DISCONNECTED_MESSAGE
+            else self._format_connect_result_message(message or "连接已断开")
+        )
         self.connected = False
         self.connecting = False
         self.command_running = False
@@ -2624,7 +2635,7 @@ class DebugPage(BasePage):
     def cleanup(self):
         try:
             if hasattr(self, "worker"):
-                QMetaObject.invokeMethod(self.worker, "shutdown", Qt.BlockingQueuedConnection)
+                self.worker.shutdown()
         except Exception:
             pass
 
@@ -2633,19 +2644,7 @@ class DebugPage(BasePage):
             self.worker_thread.wait(3000)
 
     def fast_cleanup(self):
-        try:
-            if hasattr(self, "worker"):
-                self.worker.cancel_pending_connect()
-                QMetaObject.invokeMethod(self.worker, "shutdown", Qt.QueuedConnection)
-        except Exception:
-            pass
-
-        if hasattr(self, "worker_thread"):
-            try:
-                self.worker_thread.quit()
-                self.worker_thread.wait(500)
-            except Exception:
-                pass
+        self.cleanup()
 
     def refresh_theme(self):
         if hasattr(self, "connect_group"):

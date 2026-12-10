@@ -6,6 +6,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from threading import Lock
+from .environment import console_host
 from .logger import logger
 
 
@@ -84,6 +85,16 @@ class SessionManager:
             
             return self._sessions[key]
     
+    def get_console_session(self, host, key):
+        return self.get_session((host.lower(), key))
+
+    def close_environment(self, env):
+        host = console_host(env)
+        with self._sessions_lock:
+            for key in list(self._sessions):
+                if isinstance(key, tuple) and key[0] == host:
+                    self._close_session(key)
+
     def _add_timeout(self, request_func, default_timeout=10):
         """为请求添加默认超时"""
         def wrapper(*args, **kwargs):
@@ -95,26 +106,22 @@ class SessionManager:
     def close_session(self, key='default'):
         """关闭指定Session"""
         with self._sessions_lock:
-            if key in self._sessions:
-                try:
-                    self._sessions[key].close()
-                except Exception as e:
-                    logger.debug(f"关闭Session异常 {key}: {e}")
-                finally:
-                    del self._sessions[key]
-                    logger.debug(f"关闭Session: {key}")
+            self._close_session(key)
+
+    def _close_session(self, key):
+        session = self._sessions.pop(key, None)
+        if session is None:
+            return
+        try:
+            session.close()
+        except Exception as exc:
+            logger.error(f"关闭Session失败 {key}: {exc}")
     
     def close_all(self):
         """关闭所有Session"""
         with self._sessions_lock:
-            for key in list(self._sessions.keys()):
-                try:
-                    self._sessions[key].close()
-                    logger.debug(f"关闭Session: {key}")
-                except Exception as e:
-                    logger.error(f"关闭Session失败 {key}: {e}")
-                finally:
-                    del self._sessions[key]
+            for key in list(self._sessions):
+                self._close_session(key)
     
     def reset_session(self, key='default'):
         """重置指定Session（关闭并重新创建）"""

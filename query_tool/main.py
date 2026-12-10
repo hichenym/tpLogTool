@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import (
     QPushButton, QStatusBar, QStackedWidget, QDesktopWidget,
     QSystemTrayIcon, QMenu, QAction, QDialog
 )
-from PyQt5.QtCore import Qt, QSize, QTimer
+from PyQt5.QtCore import Qt, QSize, QThread, QTimer
 from PyQt5.QtGui import QIcon, QMovie
 import requests
 
@@ -46,6 +46,9 @@ from query_tool.utils.single_instance import SingleInstanceController
 from query_tool.widgets import SettingsDialog, TaskCenterDialog
 from query_tool.widgets.environment_switch import EnvironmentSwitch
 from query_tool.utils.environment import environment_label
+from query_tool.utils.runtime_credential_cache import clear_environment_cache
+from query_tool.utils.session_manager import session_manager
+from query_tool.utils.siot_debug.service import clear_device_context_cache
 
 # 禁用SSL警告
 requests.packages.urllib3.disable_warnings()
@@ -441,9 +444,14 @@ class MainWindow(QMainWindow):
             self.environment_switch.set_environment(current)
             self.on_page_status_message('当前平台仍有查询、调试连接或任务运行，请先完成任务或断开连接后再切换', 'warning', 5000)
             return
-        if any(dialog.isVisible() for dialog in self.findChildren(QDialog)):
+        dialogs = self.findChildren(QDialog)
+        if any(dialog.isVisible() for dialog in dialogs):
             self.environment_switch.set_environment(current)
             self.on_page_status_message('请先关闭当前设备操作或设置窗口，再切换平台', 'warning', 5000)
+            return
+        if any(MainWindow._has_active_dialog_tasks(dialog) for dialog in dialogs):
+            self.environment_switch.set_environment(current)
+            self.on_page_status_message('设备操作仍在结束，请稍后再切换平台', 'warning', 5000)
             return
         if not config_manager.set_active_environment(env):
             self.environment_switch.set_environment(current)
@@ -451,9 +459,23 @@ class MainWindow(QMainWindow):
             return
         for page in self.pages:
             page.on_environment_changed(env)
+        session_manager.close_environment(current)
+        clear_environment_cache(current)
+        clear_device_context_cache(current)
         self.setWindowTitle(f'查询工具 · {environment_label(env)}')
         self.pages[self.stacked_widget.currentIndex()].on_page_show()
-        self.on_page_status_message(f'已切换至{environment_label(env)}，旧平台查询结果已清空', 'success', 3000)
+        self.on_page_status_message(f'已切换至{environment_label(env)}，已释放旧平台连接和运行时缓存', 'success', 3000)
+
+    @staticmethod
+    def _has_active_dialog_tasks(dialog):
+        manager = getattr(dialog, 'thread_mgr', None)
+        if manager and manager.has_running_threads():
+            return True
+        try:
+            thread = getattr(dialog, 'query_thread', None)
+            return isinstance(thread, QThread) and thread.isRunning()
+        except RuntimeError:
+            return False
 
     def on_settings_clicked(self):
         """设置按钮点击"""
@@ -1359,7 +1381,6 @@ def main():
         exit_code = app.exec_()
         
         # 清理资源
-        from query_tool.utils.session_manager import session_manager
         session_manager.close_all()
         logger.info("应用程序正常退出")
         

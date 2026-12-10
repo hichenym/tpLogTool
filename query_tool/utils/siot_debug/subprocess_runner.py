@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
 import sys
+import tempfile
 import threading
 import time
 from typing import Callable
@@ -10,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .command_catalog import is_getsystemcfg_command, is_startlogp2p_command, is_syscmd_family_command, parse_startlogp2p_level
-from .config import DEFAULT_COMMAND_TIMEOUT_MS
+from .config import DEFAULT_COMMAND_TIMEOUT_MS, SESSION_DISCONNECTED_MESSAGE
 from .models import CloudCredentials, CommandResult, DeviceCredentials, TransferProgress
 from .p2p_session import P2PConnectionError, P2PDeviceSession
 from .session import DeviceSession
@@ -22,6 +24,7 @@ INIT_START_TIMEOUT_MS = 5_000
 STREAM_LOG_FLUSH_INTERVAL_S = 0.2
 STREAM_LOG_MAX_BATCH = 50
 P2P_THEN_SIOT_PROTOCOL = "p2p_then_siot"
+DISCONNECT_CHECK_INTERVAL_S = 1.0
 
 
 def _is_auth_failed_message(message: str) -> bool:
@@ -127,7 +130,7 @@ def _configure_runtime_logging():
 def _emit(event: str, **payload):
     message = {"event": event}
     message.update(payload)
-    sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+    sys.stdout.write(json.dumps(message) + "\n")
     sys.stdout.flush()
 
 
@@ -175,6 +178,7 @@ class _ProgressEmitter:
             "progress",
             progress_id=self.progress_id,
             message=self._format_progress_text(progress),
+            received_bytes=progress.received_bytes,
         )
 
     def emit_message(self, message: str):
@@ -203,12 +207,6 @@ class _ProgressEmitter:
 
 
 def _format_command_result(command: str, result: CommandResult) -> str:
-    if is_getsystemcfg_command(command) and _is_missing_file_result(command, result):
-        return _format_missing_file_message(command, result)
-
-    if is_getsystemcfg_command(command):
-        return ""
-
     if result.display_text:
         return result.display_text
 
@@ -240,15 +238,25 @@ def _resolve_requested_filename(command: str) -> str:
     return Path(requested_path).name or "download.bin"
 
 
-def _save_getsystemcfg_file(command: str, result: CommandResult, download_root: str, device_sn: str) -> str:
-    if not result.binary_payload:
-        return ""
-
+def _save_getsystemcfg_file(command, result, download_root, device_sn, staged_path=None) -> str:
     root = Path(download_root).expanduser()
     sn_dir = root / device_sn
     sn_dir.mkdir(parents=True, exist_ok=True)
     file_path = sn_dir / _resolve_output_filename(command, result)
-    file_path.write_bytes(result.binary_payload)
+    if staged_path is not None:
+        if staged_path.stat().st_size != result.received_bytes:
+            raise OSError("下载临时文件长度不符")
+        staged_path.replace(file_path)
+        return str(file_path)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=sn_dir, prefix=".download-", suffix=".part", delete=False) as temp_file:
+            temp_path = Path(temp_file.name)
+            temp_file.write(result.binary_payload)
+        temp_path.replace(file_path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
     return str(file_path)
 
 
@@ -358,12 +366,16 @@ def _handle_command(session, payload: dict):
     command = str(payload.get("command") or "").strip()
     timeout_ms = int(payload.get("timeout_ms") or DEFAULT_COMMAND_TIMEOUT_MS)
     download_root = str(payload.get("download_root") or "").strip()
+    staging_dir = payload.get("staging_dir")
+    is_download = is_getsystemcfg_command(command)
+    staged_path = None
+    stream_log_level = None
 
     if not command:
         _emit("command_finished")
         return
 
-    if not (is_syscmd_family_command(command) or is_getsystemcfg_command(command) or is_startlogp2p_command(command)):
+    if not (is_syscmd_family_command(command) or is_download or is_startlogp2p_command(command)):
         _emit("command_failed", message="当前仅支持 syscmd / syscmdEx / GetSystemCfg / startlogp2p 命令。")
         _emit("command_finished")
         return
@@ -384,28 +396,43 @@ def _handle_command(session, payload: dict):
             progress_id=f"{command}:{time.monotonic_ns()}",
             total_bytes=0,
         )
-        if is_getsystemcfg_command(command):
+        if is_download:
             progress_emitter.emit_message(_format_prepare_download_message(command))
-        result = session.execute_command(
-            command,
+        options = dict(
             timeout_ms=timeout_ms,
             progress_callback=progress_emitter.emit,
             stream_log_callback=_STREAM_LOG_EMITTER.emit,
         )
+        if is_download and staging_dir:
+            with tempfile.NamedTemporaryFile(dir=staging_dir, suffix=".part", delete=False) as stream:
+                staged_path = Path(stream.name)
+                result = session.execute_command(command, download_stream=stream, **options)
+        else:
+            result = session.execute_command(command, **options)
         if not is_startlogp2p_command(command) or stream_log_level == 0:
             _STREAM_LOG_EMITTER.flush()
-        if _is_missing_file_result(command, result):
-            _emit("command_failed", message=_format_missing_file_message(command, result))
-            return
-        if is_getsystemcfg_command(command) and download_root and result.binary_payload:
+        if is_download:
+            if not result.success:
+                message = result.display_text or "文件下载未完成"
+                if _is_missing_file_result(command, result):
+                    message = _format_missing_file_message(command, result)
+                _emit("command_failed", message=message)
+                return
+            if not download_root:
+                _emit("command_failed", message="未配置文件下载目录")
+                return
             saved_path = _save_getsystemcfg_file(
                 command,
                 result,
                 download_root=download_root,
                 device_sn=session.device.sn if session.device else "",
+                staged_path=staged_path,
             )
-            if saved_path:
-                _emit("output", message=f"文件已下载到: {saved_path}")
+            _emit("output", message=f"文件已下载到: {saved_path}", saved_file=saved_path)
+            return
+        if not result.success and session.connection_lost.is_set():
+            _emit("command_failed", message=result.display_text or "调试命令已中断")
+            return
         message = _format_command_result(command, result)
         if message:
             _emit("output", message=message)
@@ -421,8 +448,14 @@ def _handle_command(session, payload: dict):
                     _emit("output", message="已关闭 P2P 实时日志监听")
     except Exception as exc:
         _STREAM_LOG_EMITTER.flush()
-        _emit("command_failed", message=str(exc))
+        message = str(exc)
+        _emit("command_failed", message="调试命令已中断" if message == SESSION_DISCONNECTED_MESSAGE else message)
     finally:
+        if staged_path is not None:
+            try:
+                staged_path.unlink(missing_ok=True)
+            except OSError:
+                logging.exception("Could not remove the staged download")
         if not is_startlogp2p_command(command) or stream_log_level == 0:
             _STREAM_LOG_EMITTER.flush()
         _emit("command_finished")
@@ -520,32 +553,57 @@ def _connect_with_protocol_fallback(
     raise RuntimeError("登录设备失败")
 
 
+def _read_actions(actions):
+    try:
+        # An unbuffered pipe read can remain blocked when the session exits.
+        with open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as stream:
+            for line in stream:
+                actions.put(line)
+    finally:
+        actions.put(b"")
+
+
 def main():
     session = None
     connected = False
 
     try:
         _configure_runtime_logging()
-        first_line = sys.stdin.readline()
+        actions = queue.SimpleQueue()
+        threading.Thread(target=_read_actions, args=(actions,), name="siot-debug-input", daemon=True).start()
+        first_line = actions.get()
         if not first_line:
             return 1
 
         first_payload = json.loads(first_line)
-        if first_payload.get("action") != "connect":
+        action = first_payload.get("action")
+        if action not in ("connect", "lookup_connect"):
             _emit("connect_failed", message="invalid initial action")
             return 2
 
         cloud = first_payload.get("cloud") or {}
-        device = first_payload.get("device") or {}
-        credentials = DeviceCredentials(
-            sn=str(device.get("sn") or "").strip(),
-            username=str(device.get("username") or "").strip(),
-            password=str(device.get("password") or "").strip(),
-            dev_id=str(device.get("dev_id") or "").strip(),
-            is_siot=device.get("is_siot"),
-            protocol=str(device.get("protocol") or "").strip() or "auto",
-            env=str(device.get("env") or 'pro'),
-        )
+        context = {}
+        if action == "lookup_connect":
+            from .service import resolve_device_credentials
+
+            _emit("status", message="正在查询设备密码...")
+            credentials, context = resolve_device_credentials(**first_payload["lookup"])
+            if context.get("is_siot") is not None:
+                device_type = "SIOT" if context["is_siot"] else "非SIOT"
+                _emit("status", message=f"查询到{device_type}设备")
+            _emit("lookup_done", message="已获取设备密码，正在连接设备...")
+        else:
+            device = first_payload.get("device") or {}
+            credentials = DeviceCredentials(
+                sn=str(device.get("sn") or "").strip(),
+                username=str(device.get("username") or "").strip(),
+                password=str(device.get("password") or "").strip(),
+                dev_id=str(device.get("dev_id") or "").strip(),
+                is_siot=device.get("is_siot"),
+                protocol=str(device.get("protocol") or "").strip() or "auto",
+                env=str(device.get("env") or 'pro'),
+                console_online=device.get("console_online"),
+            )
 
         cloud_username = str(cloud.get("username") or "").strip()
         cloud_password = str(cloud.get("password") or "").strip()
@@ -562,12 +620,17 @@ def main():
             cloud_password,
             prefetched_cloud_credentials=prefetched_cloud_credentials,
         )
+        if session.connection_lost.is_set():
+            raise RuntimeError(SESSION_DISCONNECTED_MESSAGE)
         connected = True
-        _emit("connected", protocol=connected_protocol, fallback_from=fallback_from)
+        _emit("connected", protocol=connected_protocol, fallback_from=fallback_from, context=context)
 
-        while True:
-            line = sys.stdin.readline()
-            if not line:
+        while not session.connection_lost.is_set():
+            try:
+                line = actions.get(timeout=DISCONNECT_CHECK_INTERVAL_S)
+            except queue.Empty:
+                continue
+            if not line or session.connection_lost.is_set():
                 break
 
             payload = json.loads(line)
@@ -589,13 +652,19 @@ def main():
         return 1
     finally:
         if session is not None:
+            connection_lost = session.connection_lost.is_set()
             try:
                 _STREAM_LOG_EMITTER.stop(flush=True)
+            except Exception:
+                logging.exception("Could not flush the debug log")
+            if connected and connection_lost:
+                _emit("disconnected", message=SESSION_DISCONNECTED_MESSAGE)
+            try:
                 session.close()
             except Exception:
-                pass
-        if connected:
-            _emit("disconnected", message="连接已断开")
+                logging.exception("Could not close the debug session")
+            if connected and not connection_lost:
+                _emit("disconnected", message="连接已断开")
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from PyQt5.QtWidgets import (
     QCheckBox,
     QDialog,
     QGroupBox,
+    QMessageBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -22,6 +23,7 @@ from .adaptive_dialog import AdaptiveDialog
 from .custom_widgets import set_dark_title_bar
 from query_tool.utils import StyleManager
 from query_tool.utils.task_center import (
+    RUNNING_TASK_STATUSES,
     TASK_STATUS_CANCELED,
     TASK_STATUS_COMPLETED,
     TASK_STATUS_FAILED,
@@ -386,16 +388,16 @@ class TaskCenterDialog(AdaptiveDialog):
         has_selection = bool(selected_tasks)
         statuses = [str(task.get("status", "")) for task in selected_tasks]
 
-        has_running = any(status == TASK_STATUS_RUNNING for status in statuses)
+        has_running = any(status in RUNNING_TASK_STATUSES for status in statuses)
         has_paused = any(status == TASK_STATUS_PAUSED for status in statuses)
         has_executable = any(
             status in (TASK_STATUS_COMPLETED, TASK_STATUS_FAILED, TASK_STATUS_CANCELED)
             for status in statuses
         )
-        has_cancelable = any(status in (TASK_STATUS_RUNNING, TASK_STATUS_PAUSED) for status in statuses)
+        has_cancelable = has_running or has_paused
         selection_is_all = has_selection and len(selected_tasks) == len(self._tasks_by_id)
         all_selected_mixed_running = selection_is_all and has_running and any(
-            status != TASK_STATUS_RUNNING for status in statuses
+            status not in RUNNING_TASK_STATUSES for status in statuses
         )
 
         self.pause_btn.setEnabled(has_selection and has_running)
@@ -405,13 +407,17 @@ class TaskCenterDialog(AdaptiveDialog):
         self.delete_btn.setEnabled(has_selection and not has_running and not all_selected_mixed_running)
 
     def on_pause_clicked(self):
-        tasks = [task for task in self.selected_tasks() if task.get("status") == TASK_STATUS_RUNNING]
+        tasks = [task for task in self.selected_tasks() if task.get("status") in RUNNING_TASK_STATUSES]
         if not tasks:
             return
-        for task in tasks:
-            mark_task_paused(task.get("task_id", ""), stop_process=True)
+        failed = [
+            task["name"] for task in tasks
+            if not mark_task_paused(task["task_id"], stop_process=True)
+        ]
         self.refresh_tasks()
         self._refresh_parent_indicator()
+        if failed:
+            QMessageBox.warning(self, "暂停失败", "无法确认以下任务的进程已退出：\n" + "\n".join(failed))
 
     def on_continue_clicked(self):
         tasks = [task for task in self.selected_tasks() if task.get("status") == TASK_STATUS_PAUSED]
@@ -439,19 +445,20 @@ class TaskCenterDialog(AdaptiveDialog):
     def on_cancel_clicked(self):
         tasks = [
             task for task in self.selected_tasks()
-            if task.get("status") in (TASK_STATUS_RUNNING, TASK_STATUS_PAUSED)
+            if task.get("status") in RUNNING_TASK_STATUSES or task.get("status") == TASK_STATUS_PAUSED
         ]
         if not tasks:
             return
-        for task in tasks:
-            cancel_task(task.get("task_id", ""))
+        failed = [task["name"] for task in tasks if not cancel_task(task["task_id"])]
         self.refresh_tasks()
         self._refresh_parent_indicator()
+        if failed:
+            QMessageBox.warning(self, "取消失败", "无法确认以下任务的进程已退出：\n" + "\n".join(failed))
 
     def on_delete_clicked(self):
         tasks = [
             task for task in self.selected_tasks()
-            if task.get("status") not in (TASK_STATUS_RUNNING,)
+            if task.get("status") not in RUNNING_TASK_STATUSES
         ]
         if not tasks:
             return

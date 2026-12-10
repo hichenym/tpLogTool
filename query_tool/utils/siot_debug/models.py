@@ -11,6 +11,7 @@ class DeviceCredentials:
     is_siot: Optional[bool] = None
     protocol: str = "siot"
     env: str = 'pro'
+    console_online: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -35,8 +36,8 @@ class ParsedPayload:
     message_body: str = ""
     resp_str: Optional[str] = None
     filename: Optional[str] = None
-    start_pos: int = 0
-    data_len: int = 0
+    start_pos: Optional[int] = None
+    data_len: Optional[int] = None
     binary_payload: bytes = b""
 
 
