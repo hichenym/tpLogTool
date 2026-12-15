@@ -1539,9 +1539,17 @@ class DeviceSession:
             self.device.username,
             self.device.password,
         )
+        # On Windows, the session runner's pending stdin read can block a child
+        # that inherits that pipe. The prepare helper takes its arguments via argv.
         with tempfile.TemporaryFile() as output:
             try:
-                process = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, timeout=90)
+                process = subprocess.run(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    timeout=90,
+                )
             except subprocess.TimeoutExpired as exc:
                 raise SiotError("wakeup helper timed out") from exc
             if process.returncode:

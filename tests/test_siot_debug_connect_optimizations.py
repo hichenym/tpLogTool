@@ -383,6 +383,18 @@ time.sleep(10)
         device_session._gateway_id = "gw-1"
         self.assertEqual(0.0, session.DeviceSession._query_device_wait_timeout(device_session))
 
+    def test_prepare_helper_does_not_inherit_session_stdin(self):
+        with mock.patch.object(session, "SdkLibraries"):
+            device_session = session.DeviceSession("cloud-user", "cloud-password")
+        device_session.device = DeviceCredentials("SN001", "device", "password")
+        device_session._build_prepare_params = mock.Mock(return_value={})
+
+        with mock.patch.object(session.subprocess, "run", return_value=mock.Mock(returncode=0)) as run_helper:
+            device_session._prepare_device_via_siot_helper()
+
+        run_helper.assert_called_once()
+        self.assertEqual(subprocess.DEVNULL, run_helper.call_args.kwargs.get("stdin"))
+
     def test_probe_timeout_reports_stage_and_sends_token_only_on_stdin(self):
         device_session = object.__new__(session.DeviceSession)
         device_session.device = DeviceCredentials(sn="SN001", username="", password="")
