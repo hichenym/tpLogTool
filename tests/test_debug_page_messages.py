@@ -34,6 +34,14 @@ class DebugPageMessageTests(unittest.TestCase):
 
         self.assertEqual(f"连接失败 {sn}: 设备离线", message)
 
+    def test_device_not_found_failure_shows_sn_once(self):
+        sn = "0D1FBOD8AF5B40EE"
+        page = self._make_page_stub(sn=sn)
+
+        message = DebugPage._format_connect_result_message(page, "连接失败", detail=f"未找到设备：{sn}")
+
+        self.assertEqual(f"连接失败 {sn}: 未找到设备", message)
+
     def test_legacy_p2p_noise_messages_are_suppressed(self):
         page = self._make_page_stub()
 
@@ -55,6 +63,22 @@ class DebugPageMessageTests(unittest.TestCase):
 
         self.assertFalse(DebugPage._should_suppress_output(page, "查询到非SIOT设备"))
         self.assertFalse(DebugPage._should_suppress_output(page, "P2P服务器登录成功"))
+
+    def test_connection_output_shows_stages_without_password_messages(self):
+        page = self._make_page_stub()
+        messages = [
+            "正在查询设备密码...",
+            "查询到SIOT设备",
+            "已获取设备密码，正在连接设备...",
+            "检查设备状态...",
+            "唤醒休眠设备...",
+            "正在连接设备...",
+        ]
+        visible = [message for message in messages if not DebugPage._should_suppress_output(page, message)]
+        self.assertEqual(
+            ["查询到SIOT设备", "检查设备状态...", "唤醒休眠设备...", "正在连接设备..."],
+            visible,
+        )
 
     def test_connected_message_does_not_include_protocol_detail(self):
         page = SimpleNamespace(

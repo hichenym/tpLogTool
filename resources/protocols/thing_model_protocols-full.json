@@ -1,0 +1,3834 @@
+{
+    "id": null,
+    "pid": null,
+    "profile": {
+        "pid": null,
+        "version": null,
+        "create_time": null,
+        "update_time": null
+    },
+    "modules": [
+        {
+            "code": "protocol",
+            "name": "协议",
+            "attrs": [
+                {
+                    "code": "p2pEnable",
+                    "name": "P2P开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议315/335字段P2PConfig/Enable；P2P接入开关，0关闭、1开启，例如1。"
+                },
+                {
+                    "code": "p2pTimeSyncEnable",
+                    "name": "P2P校时开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议315/335字段P2PConfig/SyncTime；允许通过P2P链路同步设备时间，0关闭、1开启，例如1。"
+                },
+                {
+                    "code": "ptzPort",
+                    "name": "私有协议服务端口",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议600/620字段StreamAccess/PTZPort；私有协议服务端口，例如8091。"
+                },
+                {
+                    "code": "rtspPort",
+                    "name": "RTSP服务端口",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议600/620字段StreamAccess/VideoPort；RTSP服务端口，例如554。"
+                },
+                {
+                    "code": "rtpOverRtspEnable",
+                    "name": "RTP over RTSP开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议600/620字段StreamAccess/RTPOverRTSP；RTP over RTSP传输开关，0关闭、1开启，例如1。"
+                },
+                {
+                    "code": "streamAuthEnable",
+                    "name": "流媒体访问鉴权开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议600/620字段StreamAccess/Auth；流媒体访问鉴权开关，0不鉴权、1需要鉴权，例如1。"
+                },
+                {
+                    "code": "rtspClientLimit",
+                    "name": "RTSP客户端数上限",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议600/620字段StreamAccess/RTSPClientNumber；RTSP客户端同时连接数量上限，单位个，例如4。"
+                },
+                {
+                    "code": "rtpPacketSize",
+                    "name": "RTP分包大小",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议600/620字段StreamAccess/RTPPacketSize；RTP最大分包大小，单位字节，最小有效值1440，例如1440。"
+                },
+                {
+                    "code": "nvrAccessType",
+                    "name": "RTSP连接状态",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "DDNS上报字段nvr_access_way；RTSP主、子码流连接状态，只读，0无连接、1有连接，例如1；不表示客户端设备类型，不统计TPS私有码流连接。"
+                },
+                {
+                    "code": "tpsrtcLoggedIn",
+                    "name": "TPSRTC登录状态",
+                    "dataType": "boolean",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPSRTC信令登录状态，无对应TPS XML字段，只读；0未登录、1已登录，例如1；不表示已有媒体会话。\n读取来源：CloudP2pCtx_t.login。"
+                },
+                {
+                    "code": "webPort",
+                    "name": "WEB服务端口",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议600/620字段StreamAccess/WEBPort；WEB服务端口，例如80。"
+                }
+            ],
+            "functions": [],
+            "events": []
+        },
+        {
+            "code": "image",
+            "name": "图像",
+            "attrs": [
+                {
+                    "code": "brightness",
+                    "name": "视频亮度",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、524(设置)字段Capture/Brightness；视频亮度，0~255，无单位，例如128。"
+                },
+                {
+                    "code": "contrast",
+                    "name": "视频对比度",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、524(设置)字段Capture/Contrast；视频对比度，0~255，无单位，例如128。"
+                },
+                {
+                    "code": "saturation",
+                    "name": "视频饱和度",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、524(设置)字段Capture/Saturation；视频饱和度，0~255，无单位，例如128。"
+                },
+                {
+                    "code": "sharpness",
+                    "name": "视频清晰度(锐度)",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、524(设置)字段Capture/Sharpness；视频清晰度(锐度)，0~255，无单位，例如128。"
+                },
+                {
+                    "code": "ircutMode",
+                    "name": "红外滤光片模式",
+                    "dataType": "enum",
+                    "rwType": "rw",
+                    "enumList": [
+                        {
+                            "key": "0",
+                            "value": "初始化/未使用"
+                        },
+                        {
+                            "key": "1",
+                            "value": "红片/白天"
+                        },
+                        {
+                            "key": "2",
+                            "value": "白片/夜晚"
+                        }
+                    ],
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1046字段REQUEST_PARAM/Mode；IRCUT滤光片模式，枚举字符串\"0\"初始化/不切换、\"1\"白天红片、\"2\"夜晚白片，例如\"1\"。"
+                },
+                {
+                    "code": "hFlip",
+                    "name": "视频水平镜像",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、524(设置)字段Capture/HFlip；视频水平镜像，0关闭、1开启，例如1。"
+                },
+                {
+                    "code": "vFlip",
+                    "name": "视频垂直镜像",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、524(设置)字段Capture/VFlip；视频垂直翻转，0关闭、1开启，例如0。"
+                }
+            ],
+            "functions": [],
+            "events": []
+        },
+        {
+            "code": "encoding",
+            "name": "编码",
+            "attrs": [
+                {
+                    "code": "videoEncCfg",
+                    "name": "视频编码码流配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "main": {
+                            "encFormat": "H265",
+                            "h265Plus": true,
+                            "bitRateCtr": "VBR",
+                            "frameRate": 15,
+                            "gop": 60,
+                            "bitRate": 800,
+                            "resolution": "1080P"
+                        },
+                        "sub": {
+                            "encFormat": "H265",
+                            "h265Plus": true,
+                            "bitRateCtr": "VBR",
+                            "frameRate": 15,
+                            "gop": 60,
+                            "bitRate": 500,
+                            "resolution": "640X360"
+                        }
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、523(设置)，main/sub分别对应Encode/EncodeConfig的Stream=1/2。两路均含encFormat(string)编码格式、bitRateCtr(string)码控CBR/VBR/CVBR（按能力选择）、frameRate(int)帧/秒（子流不高于主流）、gop(int)I帧间隔（帧）、bitRate(int)码率（kbps）、resolution(string)分辨率标识。main.h265Plus/sub.h265Plus(boolean)分别对应AdvanceEncodeConfig.H265plus/H265subplus；false关闭、true开启，未下发保留当前值且与encFormat独立；仅表示配置，生效受功能宏和平台支持影响。取值须符合对应码流能力。"
+                },
+                {
+                    "code": "audioEncEnable",
+                    "name": "音频编码开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/502(获取)、522/528(设置)字段Audio/Encode/Enable；音频编码开关，0关闭、1开启，例如1。"
+                },
+                {
+                    "code": "audioSampleRate",
+                    "name": "音频采样率",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/502(获取)、522/528(设置)字段Audio/Encode/SampleRate；音频采样率，单位Hz，正整数，按设备音频能力选择，例如8000表示8kHz。"
+                },
+                {
+                    "code": "audioEncType",
+                    "name": "音频编码类型",
+                    "dataType": "enum",
+                    "rwType": "rw",
+                    "enumList": [
+                        {
+                            "key": "G.711",
+                            "value": "G.711"
+                        }
+                    ],
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/502(获取)、522/528(设置)字段Audio/Encode/EncodeType；音频编码类型，枚举字符串，例如\"G.711\"。"
+                },
+                {
+                    "code": "audioBitRate",
+                    "name": "音频编码比特率",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/502(获取)、522/528(设置)字段Audio/Encode/BitRate；音频编码比特率配置值，正整数，按设备音频编码能力选择，例如64。"
+                },
+                {
+                    "code": "mediaCapability",
+                    "name": "音视频编码能力集",
+                    "dataType": "object",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "videoCapList": "1080P,H264,0,5000,200,10000,25,1,25,1,1;960P,H264,0,3000,100,10000,25,1,25,1,0;720P,H264,0,2000,100,10000,25,1,25,1,0;D1,H264,1,500,50,2000,25,1,25,0,0;448P,H264,1,500,50,2000,25,1,25,0,0;VGA,H264,1,500,50,2000,25,1,25,0,0;640X360,H264,1,500,50,2000,25,1,25,0,1;480X360,H264,1,300,50,2000,25,1,25,0,0;CIF,H264,1,200,50,2000,25,1,25,0,0;QVGA,H264,1,200,50,2000,25,1,25,0,0;",
+                        "videoCapListV2": "1080P,H264,0,5000,200,10000,25,1,25,1,1;960P,H264,0,3000,100,10000,25,1,25,1,0;720P,H264,0,2000,100,10000,25,1,25,1,0;D1,H264,1,500,50,2000,25,1,25,0,0;448P,H264,1,500,50,2000,25,1,25,0,0;VGA,H264,1,500,50,2000,25,1,25,0,0;640X360,H264,1,500,50,2000,25,1,25,0,1;480X360,H264,1,300,50,2000,25,1,25,0,0;CIF,H264,1,200,50,2000,25,1,25,0,0;QVGA,H264,1,200,50,2000,25,1,25,0,0;",
+                        "audioCapList": "G.711,1,16,8,64,1;",
+                        "videoBestCap": "0,H264,720P,CBR,100,2048,25;1,H264,640X360,CBR,100,448,25;"
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS SYSTEM_CONTROL_MESSAGE/1031 RESPONSE_PARAM只读能力集，包含四个string字段，原样保留逗号分隔的字段和分号分隔的多条记录。videoCapList对应VideoCap.CapList，字段顺序为resolution、codec、streamType、defaultBitrate、minBitrate、maxBitrate、defaultFrameRate、minFrameRate、maxFrameRate、dualStream、defaultConfig；videoCapListV2对应VideoCap.CapListV2，按TPS原始字段顺序保留。audioCapList对应AudioCap.CapList，字段顺序为codec、channels、bitsPerSample、sampleRate、bitrate、defaultConfig。videoBestCap对应VideoBestParameter.CapList，字段顺序为stream、codec、resolution、bitRateControl、gop、bitRate、frameRate；stream为0表示主码流、1表示子码流。"
+                }
+            ],
+            "functions": [
+                {
+                    "code": "forceKeyFrame",
+                    "name": "强制主子码流关键帧",
+                    "method": "",
+                    "inputData": [],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示主、子码流关键帧请求已受理，不保证编码器已完成关键帧生成；非0表示请求被拒绝或处理失败。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议1032字段REQUEST_PARAM/Stream；同时请求主码流和子码流生成关键帧，无入参。"
+                }
+            ],
+            "events": []
+        },
+        {
+            "code": "osd",
+            "name": "OSD",
+            "attrs": [
+                {
+                    "code": "osdEnable",
+                    "name": "OSD开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、525(设置)字段Overlay/Enable；OSD叠加总开关，0关闭、1开启，例如1。"
+                },
+                {
+                    "code": "osdTitleType",
+                    "name": "OSD标题显示类型",
+                    "dataType": "enum",
+                    "rwType": "rw",
+                    "enumList": [
+                        {
+                            "key": "0",
+                            "value": "不显示"
+                        },
+                        {
+                            "key": "1",
+                            "value": "仅分辨率"
+                        },
+                        {
+                            "key": "2",
+                            "value": "仅码率"
+                        },
+                        {
+                            "key": "3",
+                            "value": "分辨率和码率"
+                        }
+                    ],
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、525(设置)字段Overlay/Transparency；OSD标题显示类型，枚举字符串\"0\"不显示、\"1\"分辨率、\"2\"码率、\"3\"分辨率和码率，例如\"3\"。"
+                },
+                {
+                    "code": "osdTimeX",
+                    "name": "时间叠加横坐标",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、525(设置)字段Overlay/TimeOverlay/PosX；时间叠加水平位置，0左、1右，不是像素坐标，例如0。"
+                },
+                {
+                    "code": "osdTimeY",
+                    "name": "时间叠加纵坐标",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、525(设置)字段Overlay/TimeOverlay/PosY；时间叠加垂直位置，0上、1下，不是像素坐标，例如0。\n组合约束：合并本次设置与已保存配置后，osdTimeY和osdTitleY必须不同，即时间与标题分处上、下两侧，横坐标不同也不能使用相同纵向位置；仅修改一项时与另一项已保存值比较，互换上下位置须在同一次请求中提交两项。\n有效示例：{\"osdTimeY\":0,\"osdTitleY\":1}或{\"osdTimeY\":1,\"osdTitleY\":0}；两项同为0或同为1无效。"
+                },
+                {
+                    "code": "osdTimeFormat",
+                    "name": "时间叠加格式",
+                    "dataType": "enum",
+                    "rwType": "rw",
+                    "enumList": [
+                        {
+                            "key": "yyyy-mm-dd hh:mm:ss",
+                            "value": "yyyy-mm-dd hh:mm:ss"
+                        },
+                        {
+                            "key": "yyyy/mm/dd hh:mm:ss",
+                            "value": "yyyy/mm/dd hh:mm:ss"
+                        },
+                        {
+                            "key": "yy-mm-dd hh:mm:ss",
+                            "value": "yy-mm-dd hh:mm:ss"
+                        },
+                        {
+                            "key": "yy/mm/dd hh:mm:ss",
+                            "value": "yy/mm/dd hh:mm:ss"
+                        },
+                        {
+                            "key": "hh:mm:ss dd/mm/yyyy",
+                            "value": "hh:mm:ss dd/mm/yyyy"
+                        },
+                        {
+                            "key": "hh:mm:ss dd-mm-yyyy",
+                            "value": "hh:mm:ss dd-mm-yyyy"
+                        },
+                        {
+                            "key": "hh:mm:ss mm/dd/yyyy",
+                            "value": "hh:mm:ss mm/dd/yyyy"
+                        },
+                        {
+                            "key": "hh:mm:ss mm-dd-yyyy",
+                            "value": "hh:mm:ss mm-dd-yyyy"
+                        }
+                    ],
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、525(设置)字段Overlay/TimeOverlay/Format；OSD时间显示格式，取值为enumList中的小写格式字符串，日期与时间之间使用一个空格；yyyy四位年份、yy两位年份、日期中的mm月份、dd日期，hh:mm:ss为24小时制时分秒；例如\"yyyy-mm-dd hh:mm:ss\"显示为2026-09-30 10:00:00。"
+                },
+                {
+                    "code": "osdWeekEnable",
+                    "name": "OSD星期显示开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、525(设置)字段Overlay/TimeOverlay/WeekDisplayEn；时间叠加星期显示开关，0关闭、1开启，例如1。"
+                },
+                {
+                    "code": "osdTitleX",
+                    "name": "标题叠加横坐标",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、525(设置)字段Overlay/TitleOverlay/PosX；标题叠加水平位置，0左、1右，不是像素坐标，例如1。"
+                },
+                {
+                    "code": "osdTitleY",
+                    "name": "标题叠加纵坐标",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、525(设置)字段Overlay/TitleOverlay/PosY；标题叠加垂直位置，0上、1下，不是像素坐标，例如1。\n组合约束：合并本次设置与已保存配置后，osdTimeY和osdTitleY必须不同，即时间与标题分处上、下两侧，横坐标不同也不能使用相同纵向位置；仅修改一项时与另一项已保存值比较，互换上下位置须在同一次请求中提交两项。\n有效示例：{\"osdTimeY\":0,\"osdTitleY\":1}或{\"osdTimeY\":1,\"osdTitleY\":0}；两项同为0或同为1无效。"
+                },
+                {
+                    "code": "osdTitle",
+                    "name": "OSD标题文字",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501(获取)、525(设置)字段Overlay/TitleOverlay/Title；OSD标题文字，使用UTF-8字符串，例如\"Camera01\"。"
+                }
+            ],
+            "functions": [],
+            "events": []
+        },
+        {
+            "code": "privacyMask",
+            "name": "隐私遮挡",
+            "attrs": [
+                {
+                    "code": "privacyMask",
+                    "name": "隐私遮挡区域",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "main": [
+                            {
+                                "x": 181,
+                                "w": 273,
+                                "y": 121,
+                                "h": 115
+                            },
+                            {
+                                "x": 962,
+                                "w": 360,
+                                "y": 108,
+                                "h": 149
+                            },
+                            {
+                                "x": 289,
+                                "w": 210,
+                                "y": 437,
+                                "h": 158
+                            },
+                            {
+                                "x": 778,
+                                "w": 588,
+                                "y": 423,
+                                "h": 172
+                            }
+                        ],
+                        "sub": [
+                            {
+                                "x": 60,
+                                "w": 90,
+                                "y": 40,
+                                "h": 38
+                            },
+                            {
+                                "x": 320,
+                                "w": 120,
+                                "y": 36,
+                                "h": 50
+                            },
+                            {
+                                "x": 96,
+                                "w": 70,
+                                "y": 146,
+                                "h": 53
+                            },
+                            {
+                                "x": 259,
+                                "w": 196,
+                                "y": 141,
+                                "h": 57
+                            }
+                        ]
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/501获取、529设置；main/sub须同时提供；坐标以对应码流左上为原点,单位像素且区域不得越界,数组序对应1~4,样例非默认。main(array):主码流Mask/MainStream,最多4区,[]清空；main[].x/y(int):AreaNPosX/Y(N=1~4),左上坐标非负；main[].w/h(int):AreaNWidth/Height,正整数。sub(array):子码流Mask/SubStream,最多4区,[]清空；sub[].x/y(int):AreaNPosX/Y,左上坐标非负；sub[].w/h(int):AreaNWidth/Height,正整数。"
+                }
+            ],
+            "functions": [],
+            "events": []
+        },
+        {
+            "code": "record",
+            "name": "录像",
+            "attrs": [
+                {
+                    "code": "recordMode",
+                    "name": "录像配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "mode": 0,
+                        "startTime": "00:00",
+                        "endTime": "24:00"
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1103(获取)/1104(设置)，配置录像方式和定时录像时段；时段使用设备本地时间，开始大于结束表示跨午夜，开始等于结束表示全天;\nmode(int):录像方式，对应RecordMethod，0定时录像、1报警录像，两种模式互斥，例如0;\nstartTime(string):定时录像开始时间，对应StartTime，格式HH:mm，例如00:00；报警录像模式不按此时段控制;\nendTime(string):定时录像结束时间，对应EndTime，格式HH:mm，允许24:00表示当天结束，例如24:00;\n取值示例：{\"mode\":0,\"startTime\":\"00:00\",\"endTime\":\"24:00\"};"
+                },
+                {
+                    "code": "recordStream",
+                    "name": "录制视频码流选择",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1103(获取)/1104(设置)字段RecordStream；录制视频的码流选择，int类型，0主码流、1子码流，无单位，例如0；独立于recordMode录像方式及定时时段，未下发时保持原码流选择。"
+                },
+                {
+                    "code": "record3AREnable",
+                    "name": "3AR录像开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1118(获取)/1119(设置)字段RecordMode；3AR录像开关，0关闭、1开启，例如1；不是录像能力标识。"
+                }
+            ],
+            "functions": [],
+            "events": []
+        },
+        {
+            "code": "cloudStorage",
+            "name": "云存",
+            "attrs": [
+                {
+                    "code": "enable",
+                    "name": "云存启用状态",
+                    "dataType": "boolean",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "腾讯云Video云存运行可用状态，无对应TPS XML字段，只读；运行、套餐及服务开关共同允许云存时为1，否则为0，例如1，不表示当前正在上传。\n读取来源：cloud_storage_have_type()返回非0表示可用，判断包含云存线程运行、未暂停、套餐类型及套餐开关、cs_status开关。"
+                },
+                {
+                    "code": "planStatus",
+                    "name": "云存套餐状态",
+                    "dataType": "boolean",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "腾讯云Video云存套餐可用状态，无对应TPS XML字段，只读；已取得套餐信息后，存在受支持且开启的套餐为1，否则为0，例如1。\n读取来源：cloud_storage_get_balance_type()，1表示套餐可用、0表示不可用；cloud_storage_is_balance_fetched()用于判断套餐信息是否已获取，尚未获取不能当作已确认无套餐。"
+                },
+                {
+                    "code": "planType",
+                    "name": "云存套餐类型",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "腾讯云Video当前可用于云存的套餐类型，无对应TPS XML字段，只读整数；0无当前有效类型、1事件套餐，例如1；运行暂停或服务关闭时也可为0，不代表已购买套餐不存在。\n读取来源：cloud_storage_have_type()；当前E32仅开启事件类型，免费试用与全时套餐处理宏未开启。"
+                },
+                {
+                    "code": "serverStatus",
+                    "name": "云存服务开关状态",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "腾讯云Video云存服务开关状态，无对应TPS XML字段，只读整数，-1信息无效、0开启、1关闭，例如0；不表示云服务器网络连通性。\n读取来源：cloud_storage_get_cs_status_cached()，优先读取缓存，缓存无效时回退到tps_get_cs_status()读取cs_stop。"
+                },
+                {
+                    "code": "stopEnable",
+                    "name": "云存停止开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "腾讯云Video字段cs_stop；云存停止开关，1停止、0允许云存，例如0；写入后由现有云存工作线程异步应用；允许状态不保证有有效套餐或正在上传。"
+                }
+            ],
+            "functions": [],
+            "events": []
+        },
+        {
+            "code": "sdCard",
+            "name": "SD卡",
+            "attrs": [
+                {
+                    "code": "sdFreeGB",
+                    "name": "SD卡剩余容量",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1105字段SDCardRemainSpace；SD卡剩余容量，只读，单位GB（1024MB），整数值，-1表示信息无效，例如16；原storage.sdInfo.freeGB。"
+                },
+                {
+                    "code": "sdRemainDays",
+                    "name": "预计可录像天数",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1105字段RemainDays；预计可录像天数，只读，单位天，-1表示信息无效，例如12；原storage.sdInfo.remainDays。"
+                },
+                {
+                    "code": "sdTotalGB",
+                    "name": "SD卡总容量",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1105字段CardInfo；SD卡总容量，只读，单位GB（1024MB），为APP展示容量，不等同分区原始字节数，-1表示信息无效，例如64；原storage.sdInfo.totalGB。"
+                },
+                {
+                    "code": "sdRecordState",
+                    "name": "录像写入状态",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1105字段SDCardRecordState；录像写入状态，只读，0表示正在写入、非0表示未写入，例如0；原storage.sdInfo.recordState。"
+                },
+                {
+                    "code": "sdState",
+                    "name": "SD卡状态",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1105字段RESPONSE_PARAM/SDCardState；SD卡及录像库综合可用状态，只读，不表示是否正在录像；设备检测到状态变化时主动上报，APP也可主动查询;\nAPP兼容状态：0正常、-1无卡或卡信息无效、-2不可读写或录像库错误、-3只读不可写、-4未挂载或录像库待初始化、-5格式化中；例如-5表示格式化中;\n底层扩展状态：-6未分区/无分区节点、-7未挂载、-8不可写且可读性未知、-9疑似接触不良、-10不支持预分配或预分配失败;\n本属性不直接等同底层真实状态：未挂载按-4表达，预分配失败须结合普通文件读写测试判定，录像库异常可覆盖卡检测结果；-6~-10不是保证返回的APP状态;"
+                },
+                {
+                    "code": "sdReady",
+                    "name": "SD卡可用状态",
+                    "dataType": "boolean",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "DDNS上报字段is_using_sd；SD卡是否处于正常可用状态，只读，正常为1、其他状态为0，例如1；不表示当前正在写入录像。"
+                },
+                {
+                    "code": "sdCapacity",
+                    "name": "SD卡分区总容量",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "DDNS上报字段using_sk_contain；正常可用SD卡的分区总容量，只读，单位MB（1024×1024字节），不可用时为-1，例如65536表示64GB。"
+                },
+                {
+                    "code": "sdThumbSupport",
+                    "name": "SD卡录像缩略图支持状态",
+                    "dataType": "boolean",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1105字段SDSupportThumb；是否支持SD卡录像缩略图，只读，true表示支持、false表示不支持，例如false；原storage.sdInfo.thumbSupport。"
+                }
+            ],
+            "functions": [
+                {
+                    "code": "sdFormat",
+                    "name": "格式化SD卡",
+                    "method": "",
+                    "inputData": [],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "受理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示已受理并启动后台格式化，非0表示未受理或启动失败；0不表示格式化已经完成。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1106；无入参，格式化在后台执行；设备确认成功启动后台任务后立即回复；格式化会清除卡内数据。result仅表示请求是否受理；APP可调用sdFormatState查询状态与进度。"
+                },
+                {
+                    "code": "sdFormatState",
+                    "name": "查询SD卡格式化状态与进度",
+                    "method": "",
+                    "inputData": [],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "查询受理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示状态查询请求已受理并成功读取；非0表示请求未受理或状态读取失败。result不表示格式化已完成。"
+                        },
+                        {
+                            "code": "state",
+                            "name": "格式化任务状态",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "格式化任务状态：0空闲、1格式化中（包含请求已受理/启动阶段）、2格式化成功、3格式化失败，例如1表示任务正在执行；与storage.sdState的SD卡可用状态编码相互独立。成功/失败终态保留到下一次成功受理的格式化请求或设备重启。"
+                        },
+                        {
+                            "code": "progress",
+                            "name": "格式化进度",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "对应TPS 1105字段RESPONSE_PARAM/SDProgress，单位%，state=1时返回实时进度；state=2时固定为100；state=3时保留失败时最后可用进度，无法取得时为0；state=0时为0。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1105(获取)；无入参，查询当前或最近一次已受理格式化任务的状态与进度，不触发格式化。result表示本次查询是否成功；state=2为成功完成、state=3为失败完成，失败原因仍由MOC错误码上报；state=0表示尚无本次运行态结果或设备重启后默认态。取值示例：{\"result\":0,\"state\":1,\"progress\":50}正在格式化，{\"result\":0,\"state\":2,\"progress\":100}成功，{\"result\":0,\"state\":3,\"progress\":40}失败。"
+                }
+            ],
+            "events": [
+                {
+                    "code": "sdErrorAlarm",
+                    "name": "SD卡异常告警",
+                    "eventType": "ERROR",
+                    "outputData": [
+                        {
+                            "code": "chn",
+                            "name": "告警通道",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，对应原离线推送 chn；当前IPC固定为1，用于保持原告警上报格式，不表示SD卡槽号、充电接口号或主/子码流索引。"
+                        },
+                        {
+                            "code": "code",
+                            "name": "原离线推送告警码",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，原离线推送 pushAlarm 对外发送的整数告警码，使用 ALARM_CONTENT_T.m_enCode 映射后的值；不是设备内部 ALARM_CODE_* 数值，也不是事件名称 code、图片 ossCode 或通用故障错误码。固定为3（ALERT_TST_SDERROR，SD卡录像库异常）；不是内部ALARM_CODE_SD_CARD_ERROR值44，也不是sdState或sdRecordState；例如3。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "SD卡录像库异常通知，保留原pushAlarm的code=3和chn=1，原异常发生时间由 eventTime 字段承载（UTC Unix 毫秒）。沿用旧触发范围：录像库处于ERROR或返回ERR_SYS_NOT_INIT并满足原上报条件；不表示所有SD卡负值状态，不增加未插卡、容量满或格式化失败等子码。本事件不含异常恢复语义，不要求active、target或pic；容量和录像状态由对应属性查询。"
+                }
+            ]
+        },
+        {
+            "code": "cloud",
+            "name": "云服务",
+            "attrs": [
+                {
+                    "code": "alarmPushEnable",
+                    "name": "云告警推送开关",
+                    "dataType": "boolean",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "DDNS登录/心跳响应字段needalarm；云侧下发的告警推送许可，只读，0关闭、1开启，例如1；不是本地侦测开关。"
+                },
+                {
+                    "code": "picUploadEnable",
+                    "name": "云图片上传开关",
+                    "dataType": "boolean",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "DDNS登录/心跳响应字段uploadpic；云侧下发的图片上传许可，只读，0关闭、1开启，例如1；不表示当前正在上传。"
+                },
+                {
+                    "code": "videoUploadEnable",
+                    "name": "云视频上传开关",
+                    "dataType": "boolean",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "DDNS登录/心跳响应字段uploadvideo；云侧下发的视频上传许可，只读，0关闭、1开启，例如1；不表示当前正在上传。"
+                },
+                {
+                    "code": "fileStoreEnable",
+                    "name": "云文件存储开关",
+                    "dataType": "boolean",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "DDNS登录/心跳响应字段storefile；云侧下发的文件存储许可，只读，0关闭、1开启，例如0；不表示SD卡录像开关。"
+                },
+                {
+                    "code": "tencentOnline",
+                    "name": "腾讯云在线状态",
+                    "dataType": "boolean",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "腾讯云IoT Video在线状态，无对应TPS XML字段，只读；0离线、1在线，例如1。\n读取来源：Tencent_Get_Online()。"
+                },
+                {
+                    "code": "ddnsLoggedIn",
+                    "name": "DDNS登录状态",
+                    "dataType": "boolean",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "DDNS登录状态，无对应TPS XML字段，只读；0未登录、1已登录，例如1；读取来源为DdnsGetLoginStatus()，反映当前DDNS云服务会话是否可用。"
+                },
+                {
+                    "code": "authorizedCodes",
+                    "name": "已授权功能码",
+                    "dataType": "string",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1700字段RESPONSE_PARAM/FuncCode；已授权功能码列表，只读字符串，多个十进制编号用英文逗号分隔，例如\"26\"表示庭院灯授权码；空字符串表示无授权码，示例不代表设备当前授权结果。\n读取来源：getSpecialFeaturesActiveCodeCanSellMoney()；不等同SupportFuncCode能力清单，也不保证所有授权功能当前正在运行。"
+                }
+            ],
+            "functions": [
+                {
+                    "code": "activateTencent",
+                    "name": "腾讯云设备激活",
+                    "method": "",
+                    "inputData": [],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示激活调用已成功受理；非0表示请求被拒绝或处理失败。实际激活阶段由activationState表示。"
+                        },
+                        {
+                            "code": "activationState",
+                            "name": "激活状态",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "腾讯云激活业务状态：0已激活、1激活处理中、-1激活失败；本字段描述业务状态，不代替result处理结果。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议1752；触发腾讯云设备激活，无入参；回执中的result表示本次调用是否受理，activationState表示激活业务状态。"
+                }
+            ],
+            "events": []
+        },
+        {
+            "code": "ptz",
+            "name": "云台控制",
+            "attrs": [
+                {
+                    "code": "presets",
+                    "name": "预置点列表",
+                    "dataType": "array",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": [
+                        {
+                            "presetId": 1,
+                            "name": "@e997a8e58fa3"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS PTZ_CONTROL_MESSAGE/PTZ_CMD，xml/cmd=GetPresetListEx(获取)，查询已保存的预置点列表，只读；TPS编号和名称列表按顺序对应，空数组[]表示无预置点;\n[].presetId(int):预置点编号，对应preset_id，1~16，例如1;\n[].name(string):预置点名称，对应name；获取值和setPreset设置入参均为“@”+原名称UTF-8字节的小写十六进制（无分隔符），例如原名“门口”表示为“@e997a8e58fa3”;\n取值示例：[{\"presetId\":1,\"name\":\"@e997a8e58fa3\"}];"
+                },
+                {
+                    "code": "guard",
+                    "name": "看守位",
+                    "dataType": "object",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "presetId": 1,
+                        "guardTime": 40
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS PTZ_CONTROL_MESSAGE/PTZ_CMD，xml/cmd=GetPresetListEx(获取)，查询看守位配置，只读;\npresetId(int):看守位预置点编号，对应guard，0未设置、1~16为已设置的预置点，例如1;\nguardTime(int):空闲后自动返回看守位的等待时间，对应guardTime，单位秒，例如40；未设置看守位时不生效;\n取值示例：{\"presetId\":1,\"guardTime\":40};"
+                },
+                {
+                    "code": "zoomState",
+                    "name": "数字变倍状态",
+                    "dataType": "object",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "curMul": 10,
+                        "maxMul": 60
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS PTZ_CONTROL_MESSAGE/PTZ_CMD，xml/cmd=getCurPos(获取)，查询数字变倍状态，只读；倍数采用实际倍数×10的整数编码;\ncurMul(int):当前数字倍数，对应mul，例如10表示1.0倍、15表示1.5倍;\nmaxMul(int):最大数字倍数，对应maxMul，例如60表示6.0倍;\n取值示例：{\"curMul\":10,\"maxMul\":60};"
+                }
+            ],
+            "functions": [
+                {
+                    "code": "control",
+                    "name": "云台控制",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "cmd",
+                            "name": "云台命令",
+                            "dataType": "enum",
+                            "enumList": [
+                                {
+                                    "key": "up",
+                                    "value": "上"
+                                },
+                                {
+                                    "key": "down",
+                                    "value": "下"
+                                },
+                                {
+                                    "key": "left",
+                                    "value": "左"
+                                },
+                                {
+                                    "key": "right",
+                                    "value": "右"
+                                },
+                                {
+                                    "key": "stop",
+                                    "value": "停止"
+                                },
+                                {
+                                    "key": "reset",
+                                    "value": "复位"
+                                }
+                            ],
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": ""
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示云台命令已成功处理或下发；方向移动及复位回执不表示云台已到达目标位置。非0表示命令无效、设备未就绪或执行失败。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS PTZ_CONTROL_MESSAGE/PTZ_CMD字段xml/cmd；控制云台方向、停止或复位;\ncmd(enum):up上、down下、left左、right右、stop停止、reset复位，例如\"up\"；前五项对应同名TPS命令，reset对应ptz_reset;\n方向控制结束须发送stop；复位时已配置看守位则返回看守位，否则返回原点。"
+                },
+                {
+                    "code": "setZoom",
+                    "name": "数字变倍控制",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "cmd",
+                            "name": "变倍命令",
+                            "dataType": "enum",
+                            "enumList": [
+                                {
+                                    "key": "set",
+                                    "value": "设置目标倍数"
+                                },
+                                {
+                                    "key": "in",
+                                    "value": "放大到最大倍数"
+                                },
+                                {
+                                    "key": "out",
+                                    "value": "缩小到1倍"
+                                },
+                                {
+                                    "key": "stop",
+                                    "value": "停止缩放"
+                                }
+                            ],
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；缩放命令，允许set、in、out、stop；cmd=set时还需提供mul。"
+                        },
+                        {
+                            "code": "mul",
+                            "name": "目标倍数",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "选填；cmd=set时必填，目标倍率按实际倍数乘10编码，例如20表示2倍；cmd=in/out/stop时可省略，业务不使用该值。"
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示数字变倍命令已成功处理或下发；不表示变倍已到达目标倍数。非0表示命令或倍数参数无效、设备未就绪或执行失败。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS PTZ_CONTROL_MESSAGE/PTZ_CMD；手动控制数字缩放;\ncmd(enum):必填，set调节到指定倍数（按当前倍数放大或缩小）、in放大到最大倍数、out缩小到1倍、stop停止缩放，分别对应xml/cmd=setCurPos、zoomtele、zoomwide、stop，例如\"set\";\nmul(int):仅cmd=set时必填，对应mul，采用实际倍数×10的整数编码，10~60对应1.0~6.0倍，例如15表示调节到1.5倍；其他命令无需提供;\nset、in、out到达目标倍数后自动结束；stop中止当前缩放，同时停止云台运动;\n参数示例：{\"cmd\":\"set\",\"mul\":15}调节到1.5倍，{\"cmd\":\"in\"}放大到最大倍数，{\"cmd\":\"out\"}缩小到1倍，{\"cmd\":\"stop\"}停止缩放;"
+                },
+                {
+                    "code": "setPreset",
+                    "name": "新增或命名预置点",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "presetId",
+                            "name": "预置点编号",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；预置点编号，取值范围沿用设备现有预置点能力。"
+                        },
+                        {
+                            "code": "name",
+                            "name": "预置点名称",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；字符串可为空，长度不超过64字节；仅校验长度，不校验@前缀或十六进制格式。正常传输格式为“@”+原名称UTF-8字节的小写十六进制（无分隔符）。"
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示预置点已成功新增或重命名；非0表示编号、名称无效，或预置点配置未能保存。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS PTZ_CONTROL_MESSAGE/PTZ_CMD，xml/cmd=SetPresetListEx；新编号保存当前位置和名称，已有编号仅改名；新增时若尚无看守位，自动将该预置点设为看守位;\npresetId(int):预置点编号，对应preset_id，1~16，例如1;\nname(string):预置点名称，对应name，可为空；正常传输值为“@”+原名称UTF-8字节的小写十六进制（无分隔符），例如原名“门口”传“@e997a8e58fa3”；校验仅限制64字节，不校验内容格式;"
+                },
+                {
+                    "code": "callPreset",
+                    "name": "调用预置点",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "presetId",
+                            "name": "预置点编号",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": ""
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示调用预置点的移动命令已受理或下发；不表示云台已到达该预置点。非0表示预置点不存在、参数无效、设备未就绪或执行失败。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS PTZ_CONTROL_MESSAGE/PTZ_CMD，xml/cmd=callpreset；移动到已保存的预置点;\npresetId(int):预置点编号，对应preset_id，须为已存在的1~16号预置点，例如1;"
+                },
+                {
+                    "code": "deletePreset",
+                    "name": "删除预置点",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "presetId",
+                            "name": "预置点编号",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": ""
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示指定预置点已删除；若该预置点为看守位，其关联也已清除。非0表示预置点不存在、参数无效或删除失败。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS PTZ_CONTROL_MESSAGE/PTZ_CMD，xml/cmd=clearpreset；删除预置点，删除看守位预置点时同时清除看守位关联;\npresetId(int):预置点编号，对应preset_id，1~16，例如1;"
+                },
+                {
+                    "code": "setGuard",
+                    "name": "设置看守位",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "presetId",
+                            "name": "看守位预置点编号",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；守望预置点编号，取值范围沿用设备现有预置点能力。"
+                        },
+                        {
+                            "code": "guardTime",
+                            "name": "自动返回等待时间（秒）",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "选填；守望等待时间，单位秒；省略时使用40秒，提供时必须为整数，沿用旧边界处理。"
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示看守位及自动返回等待时间已成功设置；本操作不表示云台已移动到看守位。非0表示预置点无效、参数无效或配置失败。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS PTZ_CONTROL_MESSAGE/PTZ_CMD，xml/cmd=SetWatchGuard；设置看守位及自动返回等待时间，不立即移动云台;\npresetId(int):看守位预置点编号，对应guard，须为已存在的1~16号预置点，例如1;\nguardTime(int):选填；空闲后自动返回的等待时间，对应guardTime，单位秒，省略时默认40，例如40;"
+                },
+                {
+                    "code": "clearGuard",
+                    "name": "取消看守位",
+                    "method": "",
+                    "inputData": [],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示看守位关联已清除且自动返回已停止；不删除已保存的预置点。非0表示请求被拒绝或清除失败。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS PTZ_CONTROL_MESSAGE/PTZ_CMD，xml/cmd=DeleteWatchGuard；取消看守位并停止按等待时间自动返回；不删除预置点，保留原等待时间，无入参。"
+                }
+            ],
+            "events": []
+        },
+        {
+            "code": "lighting",
+            "name": "灯光",
+            "attrs": [
+                {
+                    "code": "lightMode",
+                    "name": "灯光模式",
+                    "dataType": "enum",
+                    "rwType": "rw",
+                    "enumList": [
+                        {
+                            "value": "自动感应",
+                            "key": "0"
+                        },
+                        {
+                            "value": "定时开关",
+                            "key": "1"
+                        },
+                        {
+                            "value": "一直关灯",
+                            "key": "2"
+                        },
+                        {
+                            "value": "一直开灯",
+                            "key": "3"
+                        }
+                    ],
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1520(获取)/1521(设置)字段IotLightControl/IotLightMode；灯光模式，枚举字符串\"0\"自动感应、\"1\"定时开关、\"2\"一直关灯、\"3\"一直开灯，四种模式互斥，例如\"0\"；模式2/3只需设置模式；未提交的灵敏度和定时时间保持不变。"
+                },
+                {
+                    "code": "onTime",
+                    "name": "灯光定时开启时间",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1520(获取)/1521(设置)字段IotLightControl/IotTimingStart；定时开灯时间，使用设备本地时间，格式HH:mm:ss，例如\"18:00:00\"；仅lightMode=\"1\"时生效，其他模式保留该值。"
+                },
+                {
+                    "code": "offTime",
+                    "name": "灯光定时关闭时间",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1520(获取)/1521(设置)字段IotLightControl/IotTimingEnd；定时关灯时间，使用设备本地时间，格式HH:mm:ss，例如\"06:00:00\"；仅lightMode=\"1\"时生效；开灯时间晚于关灯时间表示跨午夜，起止相同表示一直开灯，其他模式保留该值。"
+                },
+                {
+                    "code": "onSensitivity",
+                    "name": "开灯灵敏度",
+                    "dataType": "enum",
+                    "rwType": "rw",
+                    "enumList": [
+                        {
+                            "value": "低",
+                            "key": "0"
+                        },
+                        {
+                            "value": "中",
+                            "key": "1"
+                        },
+                        {
+                            "value": "高",
+                            "key": "2"
+                        }
+                    ],
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1520(获取)/1521(设置)字段IotLightControl/IotLightOnSensitivity；自动感应开灯灵敏度，枚举字符串\"0\"低、\"1\"中、\"2\"高，例如\"1\"；仅lightMode=\"0\"时生效，其他模式保留该值。"
+                },
+                {
+                    "code": "offSensitivity",
+                    "name": "关灯灵敏度",
+                    "dataType": "enum",
+                    "rwType": "rw",
+                    "enumList": [
+                        {
+                            "value": "低",
+                            "key": "0"
+                        },
+                        {
+                            "value": "中",
+                            "key": "1"
+                        },
+                        {
+                            "value": "高",
+                            "key": "2"
+                        }
+                    ],
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1520(获取)/1521(设置)字段IotLightControl/IotLightOffSensitivity；自动感应关灯灵敏度，枚举字符串\"0\"低、\"1\"中、\"2\"高，例如\"1\"；仅lightMode=\"0\"时生效，其他模式保留该值。"
+                },
+                {
+                    "code": "lightBoardCfg",
+                    "name": "灯板配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "lightBoardMode": 2,
+                        "lightBoardCtl": 0,
+                        "lightBoardVal": 0
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS CMD_LIGHTBOARD_CONFIG_GET/SET（1300/1301）LightConfig字段映射：lightBoardMode(int，0智能双光/1红外/2白光)，lightBoardCtl(int，0自动/1手动控制)，lightBoardVal(int，亮度百分比0～100)，分别对应LightMode、LightCtrl、LightVal。"
+                },
+                {
+                    "code": "yardMode",
+                    "name": "庭院灯开关模式",
+                    "dataType": "enum",
+                    "rwType": "rw",
+                    "enumList": [
+                        {
+                            "value": "自动感应",
+                            "key": "0"
+                        },
+                        {
+                            "value": "定时开关",
+                            "key": "1"
+                        },
+                        {
+                            "value": "一直关灯",
+                            "key": "2"
+                        },
+                        {
+                            "value": "一直开灯",
+                            "key": "3"
+                        }
+                    ],
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1547（读取）/1548（设置）字段 IotCourtyardLight/IotLightMode。庭院灯开关模式，使用枚举字符串。四种模式互斥。一次设置可提交多个庭院灯属性，省略的属性保留设备当前值。启用功能码 26 对应的庭院灯能力后可读写这五个属性。能力未启用时，查询和全量上报省略庭院灯属性，设置返回 -2002。"
+                },
+                {
+                    "code": "yardOnTime",
+                    "name": "庭院灯定时开启时间",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1547（读取）/1548（设置）字段 IotCourtyardLight/IotTimingStart。使用设备本地时间，格式为 HH:mm:ss，例如 \"18:00:00\"。仅 yardMode=\"1\" 时用于定时开关，其他模式保留该值。"
+                },
+                {
+                    "code": "yardOffTime",
+                    "name": "庭院灯定时关闭时间",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1547（读取）/1548（设置）字段 IotCourtyardLight/IotTimingEnd。使用设备本地时间，格式为 HH:mm:ss，例如 \"06:00:00\"。仅 yardMode=\"1\" 时用于定时开关，其他模式保留该值。开启时间晚于关闭时间表示跨午夜，起止相同表示全天处于定时区间。"
+                },
+                {
+                    "code": "yardBrightCtl",
+                    "name": "庭院灯亮度模式",
+                    "dataType": "enum",
+                    "rwType": "rw",
+                    "enumList": [
+                        {
+                            "value": "自动亮度",
+                            "key": "0"
+                        },
+                        {
+                            "value": "固定亮度",
+                            "key": "1"
+                        }
+                    ],
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1547（读取）/1548（设置）字段 IotCourtyardLight/LightCtrl。庭院灯亮度模式，使用枚举字符串。yardMode=\"0\" 时，\"0\" 按环境亮度自动调节，\"1\" 使用 yardBright 的配置值。其他开关模式保留该值。"
+                },
+                {
+                    "code": "yardBright",
+                    "name": "庭院灯配置亮度",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1547（读取）/1548（设置）字段 IotCourtyardLight/LightVal。亮度配置值，整数 0～100，单位为百分比。例如自动感应加固定亮度 33% 时，yardMode 为 \"0\"，yardBrightCtl 为 \"1\"，本属性为 33。一直开灯和定时开关也使用此亮度配置。查询和上报返回已保存的配置值。"
+                }
+            ],
+            "functions": [],
+            "events": []
+        },
+        {
+            "code": "sound",
+            "name": "音频",
+            "attrs": [
+                {
+                    "code": "promptSoundEnable",
+                    "name": "设备提示音启用",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1531(获取)/1530(设置)字段DefenseSet；设备提示音开关，对应defenseAlarm.SoundEnable，0关闭、1启用，例如1；控制受此开关管理的布撤防、4G/联网提示音，不是麦克风或喇叭总开关，与手动驱赶声音开关独立。"
+                },
+                {
+                    "code": "playVolume",
+                    "name": "音频播放音量",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/502(获取)、522/527(设置)字段Audio/Play/Volume；喇叭播放音量等级，不是dB，非负，最大值受设备音频能力限制，例如50。"
+                },
+                {
+                    "code": "micVolume",
+                    "name": "音频采集音量",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 500/502(获取)、522/527(设置)字段Audio/Capture/Volume；麦克风采集音量等级，不是dB，非负，最大值受设备音频能力限制，例如50。"
+                }
+            ],
+            "functions": [],
+            "events": []
+        },
+        {
+            "code": "driveAway",
+            "name": "驱赶",
+            "attrs": [
+                {
+                    "code": "driveAwayCfg",
+                    "name": "驱赶配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "duration": 60,
+                        "lightEnable": true,
+                        "soundEnable": true
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1529(获取)/1528(设置)，配置手动驱赶，获取字段位于RESPONSE_PARAM，设置字段位于IotDriveAway；属性写入不修改当前启动/停止状态；若驱赶正在运行且时长大于0，会按旧逻辑从配置更新时间重新计时；若时长设为0，运行线程会结束当前驱赶；属性本身不直接执行开始或停止命令。\nduration(int):驱赶持续时间，对应IotAlarmTime，单位秒，开始驱赶时须大于0，例如60;\nlightEnable(boolean):驱赶灯光开关，对应IotAlarmLightEnable，0关闭、1开启，例如1;\nsoundEnable(boolean):驱赶声音开关，对应IotAlarmSoundEnable，0关闭、1开启，例如1，与设备提示音开关独立；开始驱赶时不能与lightEnable同时为0;\n取值示例：{\"duration\":60,\"lightEnable\":true,\"soundEnable\":true};"
+                }
+            ],
+            "functions": [
+                {
+                    "code": "driveAway",
+                    "name": "手动驱赶",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "start",
+                            "name": "开始或停止驱赶",
+                            "dataType": "boolean",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": ""
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示本次开始或停止驱赶请求已受理并处理；非0表示配置无效、设备未就绪或命令执行失败。当前状态与剩余时间通过driveAwayState功能查询。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1528字段IotDriveAway/IotAlarmStart；开始或停止手动驱赶，使用driveAwayCfg中的duration、lightEnable、soundEnable配置;\nstart(boolean):1开始、0停止，例如1；开始时duration须大于0，lightEnable和soundEnable不能同时为0；到达持续时间后自动结束;\nresult仅表示请求是否受理，状态与剩余时间通过driveAwayState功能查询;\n参数示例：{\"start\":true}开始驱赶，{\"start\":false}停止驱赶;"
+                },
+                {
+                    "code": "driveAwayState",
+                    "name": "查询驱赶状态和剩余时间",
+                    "method": "",
+                    "inputData": [],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "查询受理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示状态查询请求已受理并成功读取；非0表示请求未受理或状态读取失败。result不表示驱赶过程已完成。"
+                        },
+                        {
+                            "code": "state",
+                            "name": "驱赶状态",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示未驱赶，1表示驱赶运行中，例如1。"
+                        },
+                        {
+                            "code": "progress",
+                            "name": "剩余时间",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "对应TPS 1529字段RESPONSE_PARAM/IotRemainTime，单位秒，不是百分比；0表示停止，驱赶线程结束前剩余时间可暂为1，例如30。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1529(获取)；无入参，查询手动驱赶状态和剩余时间，不开始或停止驱赶；设备不周期上报倒计时，APP按需调用查询。取值示例：{\"result\":0,\"state\":1,\"progress\":30}。"
+                }
+            ],
+            "events": []
+        },
+        {
+            "code": "alarm",
+            "name": "报警",
+            "attrs": [
+                {
+                    "code": "armEnable",
+                    "name": "声光报警开关(布防/撤防)",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1492(获取)/1493(设置)字段LightAudioAlarm/LightAudioAlarmEnable；声光告警布防开关，1布防、0撤防，例如1；布防启用相关侦测及声光告警联动，撤防关闭相关声光告警联动，不等同关闭侦测。"
+                },
+                {
+                    "code": "hdHumanTrackCfg",
+                    "name": "人形居中与追踪配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "centerEnable": false,
+                        "trackEnable": true,
+                        "mode": 0,
+                        "periods": [
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "23:59:59"
+                            }
+                        ]
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1522(获取)/1523(设置)，配置人形数字居中与云台追踪，对应TrackAlarmEx;\ncenterEnable(boolean):人形数字居中开关，对应CenterMode，通过数字裁剪使人形居中，0关闭、1开启，例如0;\ntrackEnable(boolean):人形云台追踪开关，对应Enable，通过云台转动跟随人形，0关闭、1开启，例如1;\nmode(int):居中与追踪布防模式，对应ScheduleMode，0全天、1夜间、2自定义，例如0；夜间依据设备昼夜状态;\nperiods(array):布防时段，最多4段，模式2使用，按数组顺序对应AlarmStartTime/AlarmEndTime及后缀1~3字段;\nperiods[].startTime(string):开始时间，设备本地时间，格式HH:mm:ss，例如00:00:00;\nperiods[].endTime(string):结束时间，格式HH:mm:ss，例如23:59:59;\n自定义时段的时间范围为00:00:00~23:59:59，开始大于结束表示跨午夜，起止相同不生效;\n取值示例：{\"centerEnable\":false,\"trackEnable\":true,\"mode\":0,\"periods\":[{\"startTime\":\"00:00:00\",\"endTime\":\"23:59:59\"}]};"
+                },
+                {
+                    "code": "hdRegionIntrusionCfg",
+                    "name": "区域入侵配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": true,
+                        "direction": 0,
+                        "sensitivityRange": "1,100",
+                        "sensitivity": 25,
+                        "showBox": true,
+                        "showLine": true,
+                        "resolution": "1600*900",
+                        "coordinateRange": 4,
+                        "points": [
+                            {
+                                "x": 73,
+                                "y": 24
+                            },
+                            {
+                                "x": 89,
+                                "y": 882
+                            },
+                            {
+                                "x": 1531,
+                                "y": 875
+                            },
+                            {
+                                "x": 1520,
+                                "y": 28
+                            }
+                        ],
+                        "light": {
+                            "enabled": true,
+                            "durationRange": "1,60",
+                            "duration": 30,
+                            "mode": 2,
+                            "periods": [
+                                {
+                                    "startTime": "08:00:00",
+                                    "endTime": "12:00:00"
+                                },
+                                {
+                                    "startTime": "14:00:00",
+                                    "endTime": "18:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        },
+                        "sound": {
+                            "enabled": true,
+                            "timesRange": "1,10",
+                            "times": 1,
+                            "mode": 1,
+                            "periods": [
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "23:59:59"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        }
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS1402/1403;SmartConfig/RegionDetection;人形区域入侵。enable(boolean):0关/1开;direction(int):0双向/1进入/2离开;sensitivityRange(string):只读min,max无单位,设置忽略;sensitivity(int):1~100;showBox/showLine(boolean):识别框/边界0隐藏/1显示;resolution(string):宽*高;coordinateRange(int):只读点上限,区域4/越界2点(非配置数/像素),忽略设置;points(array):LineCoordinates,区域3~4/越界2点按边界序,数量=LineCoordinatesNum;points[].x/y(int):resolution左上原点px;light/sound.enabled(boolean):0关/1开;light.durationRange(string):只读min,max秒,忽略设置;light.duration(int):1~60秒;sound.timesRange(string):只读min,max次,忽略设置;sound.times(int):1~10次;light/sound.mode(int):0全天/1夜间/2自定义(夜依设备昼夜状态);light/sound.periods(array):LightAlarmPeriod/AudioAlarmPeriod,APP下发和设备上报各固定4段,空槽起止均填00:00:00,仅mode2生效,HH:mm:ss-HH:mm:ss;periods[].startTime/endTime(string):本地HH:mm:ss,00:00:00~23:59:59,起>止跨夜,相同无效"
+                },
+                {
+                    "code": "hdCrossLineCfg",
+                    "name": "越界检测配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": false,
+                        "direction": 0,
+                        "sensitivityRange": "1,100",
+                        "sensitivity": 25,
+                        "showBox": true,
+                        "showLine": true,
+                        "resolution": "1600*900",
+                        "coordinateRange": 2,
+                        "points": [
+                            {
+                                "x": 73,
+                                "y": 24
+                            },
+                            {
+                                "x": 1520,
+                                "y": 875
+                            }
+                        ],
+                        "light": {
+                            "enabled": true,
+                            "durationRange": "1,60",
+                            "duration": 30,
+                            "mode": 0,
+                            "periods": [
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "23:59:59"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        },
+                        "sound": {
+                            "enabled": true,
+                            "timesRange": "1,10",
+                            "times": 1,
+                            "mode": 2,
+                            "periods": [
+                                {
+                                    "startTime": "19:00:00",
+                                    "endTime": "23:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        }
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS1402/1403;SmartConfig/CrossBoundaryDetection;人形越界。enable(boolean):0关/1开;direction(int):0双向/1进入/2离开;sensitivityRange(string):只读min,max无单位,设置忽略;sensitivity(int):1~100;showBox/showLine(boolean):识别框/边界0隐藏/1显示;resolution(string):宽*高;coordinateRange(int):只读点上限,区域4/越界2点(非配置数/像素),忽略设置;points(array):LineCoordinates,区域3~4/越界2点按边界序,数量=LineCoordinatesNum;points[].x/y(int):resolution左上原点px;light/sound.enabled(boolean):0关/1开;light.durationRange(string):只读min,max秒,忽略设置;light.duration(int):1~60秒;sound.timesRange(string):只读min,max次,忽略设置;sound.times(int):1~10次;light/sound.mode(int):0全天/1夜间/2自定义(夜依设备昼夜状态);light/sound.periods(array):LightAlarmPeriod/AudioAlarmPeriod,APP下发和设备上报各固定4段,空槽起止均填00:00:00,仅mode2生效,HH:mm:ss-HH:mm:ss;periods[].startTime/endTime(string):本地HH:mm:ss,00:00:00~23:59:59,起>止跨夜,相同无效"
+                },
+                {
+                    "code": "hdAlarmPushCfg",
+                    "name": "人形消息提醒配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": false,
+                        "mode": 0,
+                        "periods": [
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "23:59:59"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            }
+                        ]
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1417(获取)/1416(设置)、1522(获取)/1523(设置)，配置人形消息提醒;\nenable(boolean):消息提醒开关，对应OfflinePush，0关闭、1开启，例如0;\nmode(int):提醒布防模式，对应ScheduleMode，0全天、1夜间、2自定义，例如0；夜间依据设备昼夜状态;\nperiods(array):消息提醒时段，APP下发和设备上报均为固定4段，空槽起止均填00:00:00，模式2使用，按数组顺序对应AlarmStartTime/AlarmEndTime及后缀1~3字段;\nperiods[].startTime(string):开始时间，设备本地时间，格式HH:mm:ss，例如00:00:00;\nperiods[].endTime(string):结束时间，格式HH:mm:ss，例如23:59:59;\n自定义时段的时间范围为00:00:00~23:59:59，开始大于结束表示跨午夜，起止相同不生效;\n取值示例：{\"enable\":false,\"mode\":0,\"periods\":[{\"startTime\":\"00:00:00\",\"endTime\":\"23:59:59\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"}]};"
+                },
+                {
+                    "code": "vdRegionIntrusionCfg",
+                    "name": "车形区域入侵配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": true,
+                        "direction": 0,
+                        "sensitivityRange": "1,100",
+                        "sensitivity": 25,
+                        "showBox": true,
+                        "showLine": true,
+                        "resolution": "1600*900",
+                        "coordinateRange": 4,
+                        "points": [
+                            {
+                                "x": 73,
+                                "y": 24
+                            },
+                            {
+                                "x": 89,
+                                "y": 882
+                            },
+                            {
+                                "x": 1531,
+                                "y": 875
+                            },
+                            {
+                                "x": 1520,
+                                "y": 28
+                            }
+                        ],
+                        "light": {
+                            "enabled": true,
+                            "durationRange": "1,60",
+                            "duration": 30,
+                            "mode": 2,
+                            "periods": [
+                                {
+                                    "startTime": "08:00:00",
+                                    "endTime": "12:00:00"
+                                },
+                                {
+                                    "startTime": "14:00:00",
+                                    "endTime": "18:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        },
+                        "sound": {
+                            "enabled": true,
+                            "timesRange": "1,10",
+                            "times": 1,
+                            "mode": 1,
+                            "periods": [
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "23:59:59"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        }
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS1412/1413;SmartConfig/VehicleRegion;车形区域入侵。enable(boolean):0关/1开;direction(int):0双向/1进入/2离开;sensitivityRange(string):只读min,max无单位,设置忽略;sensitivity(int):1~100;showBox/showLine(boolean):识别框/边界0隐藏/1显示;resolution(string):宽*高;coordinateRange(int):只读点上限,区域4/越界2点(非配置数/像素),忽略设置;points(array):LineCoordinates,区域3~4/越界2点按边界序,数量=LineCoordinatesNum;points[].x/y(int):resolution左上原点px;light/sound.enabled(boolean):0关/1开;light.durationRange(string):只读min,max秒,忽略设置;light.duration(int):1~60秒;sound.timesRange(string):只读min,max次,忽略设置;sound.times(int):1~10次;light/sound.mode(int):0全天/1夜间/2自定义(夜依设备昼夜状态);light/sound.periods(array):LightAlarmPeriod/AudioAlarmPeriod,APP下发和设备上报各固定4段,空槽起止均填00:00:00,仅mode2生效,HH:mm:ss-HH:mm:ss;periods[].startTime/endTime(string):本地HH:mm:ss,00:00:00~23:59:59,起>止跨夜,相同无效"
+                },
+                {
+                    "code": "vdCrossLineCfg",
+                    "name": "车形越界配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": false,
+                        "direction": 0,
+                        "sensitivityRange": "1,100",
+                        "sensitivity": 25,
+                        "showBox": true,
+                        "showLine": true,
+                        "resolution": "1600*900",
+                        "coordinateRange": 2,
+                        "points": [
+                            {
+                                "x": 73,
+                                "y": 24
+                            },
+                            {
+                                "x": 1520,
+                                "y": 875
+                            }
+                        ],
+                        "light": {
+                            "enabled": true,
+                            "durationRange": "1,60",
+                            "duration": 30,
+                            "mode": 0,
+                            "periods": [
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "23:59:59"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        },
+                        "sound": {
+                            "enabled": true,
+                            "timesRange": "1,10",
+                            "times": 1,
+                            "mode": 2,
+                            "periods": [
+                                {
+                                    "startTime": "19:00:00",
+                                    "endTime": "23:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        }
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS1412/1413;SmartConfig/VehicleCrossBoundary;车形越界。enable(boolean):0关/1开;direction(int):0双向/1进入/2离开;sensitivityRange(string):只读min,max无单位,设置忽略;sensitivity(int):1~100;showBox/showLine(boolean):识别框/边界0隐藏/1显示;resolution(string):宽*高;coordinateRange(int):只读点上限,区域4/越界2点(非配置数/像素),忽略设置;points(array):LineCoordinates,区域3~4/越界2点按边界序,数量=LineCoordinatesNum;points[].x/y(int):resolution左上原点px;light/sound.enabled(boolean):0关/1开;light.durationRange(string):只读min,max秒,忽略设置;light.duration(int):1~60秒;sound.timesRange(string):只读min,max次,忽略设置;sound.times(int):1~10次;light/sound.mode(int):0全天/1夜间/2自定义(夜依设备昼夜状态);light/sound.periods(array):LightAlarmPeriod/AudioAlarmPeriod,APP下发和设备上报各固定4段,空槽起止均填00:00:00,仅mode2生效,HH:mm:ss-HH:mm:ss;periods[].startTime/endTime(string):本地HH:mm:ss,00:00:00~23:59:59,起>止跨夜,相同无效"
+                },
+                {
+                    "code": "vdAlarmPushCfg",
+                    "name": "车形消息提醒配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": false,
+                        "mode": 0,
+                        "periods": [
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "23:59:59"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            }
+                        ]
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1412(获取)/1413(设置)，配置车形消息提醒，对应SmartConfig/VehicleShapeAlarmPushTime;\nenable(boolean):消息提醒开关，对应OfflinePush，0关闭、1开启，例如0;\nmode(int):提醒布防模式，对应ScheduleMode，0全天、1夜间、2自定义，例如0；夜间依据设备昼夜状态;\nperiods(array):消息提醒时段，APP下发和设备上报均为固定4段，空槽起止均填00:00:00，模式2使用，按数组顺序对应AlarmStartTime/AlarmEndTime及后缀1~3字段;\nperiods[].startTime(string):开始时间，设备本地时间，格式HH:mm:ss，例如00:00:00;\nperiods[].endTime(string):结束时间，格式HH:mm:ss，例如23:59:59;\n自定义时段的时间范围为00:00:00~23:59:59，开始大于结束表示跨午夜，起止相同不生效;\n取值示例：{\"enable\":false,\"mode\":0,\"periods\":[{\"startTime\":\"00:00:00\",\"endTime\":\"23:59:59\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"}]};"
+                },
+                {
+                    "code": "adPoultryRegionCfg",
+                    "name": "禽类区域入侵配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": true,
+                        "direction": 0,
+                        "sensitivityRange": "1,100",
+                        "sensitivity": 25,
+                        "showBox": true,
+                        "showLine": true,
+                        "resolution": "1600*900",
+                        "coordinateRange": 4,
+                        "points": [
+                            {
+                                "x": 73,
+                                "y": 24
+                            },
+                            {
+                                "x": 89,
+                                "y": 882
+                            },
+                            {
+                                "x": 1531,
+                                "y": 875
+                            },
+                            {
+                                "x": 1520,
+                                "y": 28
+                            }
+                        ],
+                        "light": {
+                            "enabled": true,
+                            "durationRange": "1,60",
+                            "duration": 30,
+                            "mode": 2,
+                            "periods": [
+                                {
+                                    "startTime": "08:00:00",
+                                    "endTime": "12:00:00"
+                                },
+                                {
+                                    "startTime": "14:00:00",
+                                    "endTime": "18:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        },
+                        "sound": {
+                            "enabled": true,
+                            "timesRange": "1,10",
+                            "times": 1,
+                            "mode": 1,
+                            "periods": [
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "23:59:59"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        }
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS1431/1432;SmartConfig/PoultryRegion;禽类区域入侵。enable(boolean):0关/1开;direction(int):0双向/1进入/2离开;sensitivityRange(string):只读min,max无单位,设置忽略;sensitivity(int):1~100;showBox/showLine(boolean):识别框/边界0隐藏/1显示;resolution(string):宽*高;coordinateRange(int):只读点上限,区域4/越界2点(非配置数/像素),忽略设置;points(array):LineCoordinates,区域3~4/越界2点按边界序,数量=LineCoordinatesNum;points[].x/y(int):resolution左上原点px;light/sound.enabled(boolean):0关/1开;light.durationRange(string):只读min,max秒,忽略设置;light.duration(int):1~60秒;sound.timesRange(string):只读min,max次,忽略设置;sound.times(int):1~10次;light/sound.mode(int):0全天/1夜间/2自定义(夜依设备昼夜状态);light/sound.periods(array):LightAlarmPeriod/AudioAlarmPeriod,APP下发和设备上报各固定4段,空槽起止均填00:00:00,仅mode2生效,HH:mm:ss-HH:mm:ss;periods[].startTime/endTime(string):本地HH:mm:ss,00:00:00~23:59:59,起>止跨夜,相同无效"
+                },
+                {
+                    "code": "adLivestockRegionCfg",
+                    "name": "畜类区域入侵配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": true,
+                        "direction": 0,
+                        "sensitivityRange": "1,100",
+                        "sensitivity": 25,
+                        "showBox": true,
+                        "showLine": true,
+                        "resolution": "1600*900",
+                        "coordinateRange": 4,
+                        "points": [
+                            {
+                                "x": 73,
+                                "y": 24
+                            },
+                            {
+                                "x": 89,
+                                "y": 882
+                            },
+                            {
+                                "x": 1531,
+                                "y": 875
+                            },
+                            {
+                                "x": 1520,
+                                "y": 28
+                            }
+                        ],
+                        "light": {
+                            "enabled": true,
+                            "durationRange": "1,60",
+                            "duration": 30,
+                            "mode": 2,
+                            "periods": [
+                                {
+                                    "startTime": "08:00:00",
+                                    "endTime": "12:00:00"
+                                },
+                                {
+                                    "startTime": "14:00:00",
+                                    "endTime": "18:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        },
+                        "sound": {
+                            "enabled": true,
+                            "timesRange": "1,10",
+                            "times": 1,
+                            "mode": 1,
+                            "periods": [
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "23:59:59"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        }
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS1433/1434;SmartConfig/LivestockRegion;畜类区域入侵。enable(boolean):0关/1开;direction(int):0双向/1进入/2离开;sensitivityRange(string):只读min,max无单位,设置忽略;sensitivity(int):1~100;showBox/showLine(boolean):识别框/边界0隐藏/1显示;resolution(string):宽*高;coordinateRange(int):只读点上限,区域4/越界2点(非配置数/像素),忽略设置;points(array):LineCoordinates,区域3~4/越界2点按边界序,数量=LineCoordinatesNum;points[].x/y(int):resolution左上原点px;light/sound.enabled(boolean):0关/1开;light.durationRange(string):只读min,max秒,忽略设置;light.duration(int):1~60秒;sound.timesRange(string):只读min,max次,忽略设置;sound.times(int):1~10次;light/sound.mode(int):0全天/1夜间/2自定义(夜依设备昼夜状态);light/sound.periods(array):LightAlarmPeriod/AudioAlarmPeriod,APP下发和设备上报各固定4段,空槽起止均填00:00:00,仅mode2生效,HH:mm:ss-HH:mm:ss;periods[].startTime/endTime(string):本地HH:mm:ss,00:00:00~23:59:59,起>止跨夜,相同无效"
+                },
+                {
+                    "code": "adPoultryAlarmPushCfg",
+                    "name": "禽类消息提醒配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": false,
+                        "mode": 0,
+                        "periods": [
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "23:59:59"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            }
+                        ]
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1431(获取)/1432(设置)，配置禽类消息提醒，对应SmartConfig/PoultryAlarmPushTime;\nenable(boolean):消息提醒开关，对应OfflinePush，0关闭、1开启，例如0;\nmode(int):提醒布防模式，对应ScheduleMode，0全天、1夜间、2自定义，例如0；夜间依据设备昼夜状态;\nperiods(array):消息提醒时段，APP下发和设备上报均为固定4段，空槽起止均填00:00:00，模式2使用，按数组顺序对应AlarmStartTime/AlarmEndTime及后缀1~3字段;\nperiods[].startTime(string):开始时间，设备本地时间，格式HH:mm:ss，例如00:00:00;\nperiods[].endTime(string):结束时间，格式HH:mm:ss，例如23:59:59;\n自定义时段的时间范围为00:00:00~23:59:59，开始大于结束表示跨午夜，起止相同不生效;\n取值示例：{\"enable\":false,\"mode\":0,\"periods\":[{\"startTime\":\"00:00:00\",\"endTime\":\"23:59:59\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"}]};"
+                },
+                {
+                    "code": "adLivestockAlarmPushCfg",
+                    "name": "畜类消息提醒配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": false,
+                        "mode": 0,
+                        "periods": [
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "23:59:59"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            },
+                            {
+                                "startTime": "00:00:00",
+                                "endTime": "00:00:00"
+                            }
+                        ]
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1433(获取)/1434(设置)，配置畜类消息提醒，对应SmartConfig/LivestockAlarmPushTime;\nenable(boolean):消息提醒开关，对应OfflinePush，0关闭、1开启，例如0;\nmode(int):提醒布防模式，对应ScheduleMode，0全天、1夜间、2自定义，例如0；夜间依据设备昼夜状态;\nperiods(array):消息提醒时段，APP下发和设备上报均为固定4段，空槽起止均填00:00:00，模式2使用，按数组顺序对应AlarmStartTime/AlarmEndTime及后缀1~3字段;\nperiods[].startTime(string):开始时间，设备本地时间，格式HH:mm:ss，例如00:00:00;\nperiods[].endTime(string):结束时间，格式HH:mm:ss，例如23:59:59;\n自定义时段的时间范围为00:00:00~23:59:59，开始大于结束表示跨午夜，起止相同不生效;\n取值示例：{\"enable\":false,\"mode\":0,\"periods\":[{\"startTime\":\"00:00:00\",\"endTime\":\"23:59:59\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"},{\"startTime\":\"00:00:00\",\"endTime\":\"00:00:00\"}]};"
+                },
+                {
+                    "code": "adPoultryLineCfg",
+                    "name": "禽类越界配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": false,
+                        "direction": 0,
+                        "sensitivityRange": "1,100",
+                        "sensitivity": 25,
+                        "showBox": true,
+                        "showLine": true,
+                        "resolution": "1600*900",
+                        "coordinateRange": 2,
+                        "points": [
+                            {
+                                "x": 73,
+                                "y": 24
+                            },
+                            {
+                                "x": 1520,
+                                "y": 875
+                            }
+                        ],
+                        "light": {
+                            "enabled": true,
+                            "durationRange": "1,60",
+                            "duration": 30,
+                            "mode": 0,
+                            "periods": [
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "23:59:59"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        },
+                        "sound": {
+                            "enabled": true,
+                            "timesRange": "1,10",
+                            "times": 1,
+                            "mode": 2,
+                            "periods": [
+                                {
+                                    "startTime": "19:00:00",
+                                    "endTime": "23:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        }
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS1431/1432;SmartConfig/PoultryCrossBoundary;禽类越界。enable(boolean):0关/1开;direction(int):0双向/1进入/2离开;sensitivityRange(string):只读min,max无单位,设置忽略;sensitivity(int):1~100;showBox/showLine(boolean):识别框/边界0隐藏/1显示;resolution(string):宽*高;coordinateRange(int):只读点上限,区域4/越界2点(非配置数/像素),忽略设置;points(array):LineCoordinates,区域3~4/越界2点按边界序,数量=LineCoordinatesNum;points[].x/y(int):resolution左上原点px;light/sound.enabled(boolean):0关/1开;light.durationRange(string):只读min,max秒,忽略设置;light.duration(int):1~60秒;sound.timesRange(string):只读min,max次,忽略设置;sound.times(int):1~10次;light/sound.mode(int):0全天/1夜间/2自定义(夜依设备昼夜状态);light/sound.periods(array):LightAlarmPeriod/AudioAlarmPeriod,APP下发和设备上报各固定4段,空槽起止均填00:00:00,仅mode2生效,HH:mm:ss-HH:mm:ss;periods[].startTime/endTime(string):本地HH:mm:ss,00:00:00~23:59:59,起>止跨夜,相同无效"
+                },
+                {
+                    "code": "adLivestockLineCfg",
+                    "name": "畜类越界配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": false,
+                        "direction": 0,
+                        "sensitivityRange": "1,100",
+                        "sensitivity": 25,
+                        "showBox": true,
+                        "showLine": true,
+                        "resolution": "1600*900",
+                        "coordinateRange": 2,
+                        "points": [
+                            {
+                                "x": 73,
+                                "y": 24
+                            },
+                            {
+                                "x": 1520,
+                                "y": 875
+                            }
+                        ],
+                        "light": {
+                            "enabled": true,
+                            "durationRange": "1,60",
+                            "duration": 30,
+                            "mode": 0,
+                            "periods": [
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "23:59:59"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        },
+                        "sound": {
+                            "enabled": true,
+                            "timesRange": "1,10",
+                            "times": 1,
+                            "mode": 2,
+                            "periods": [
+                                {
+                                    "startTime": "19:00:00",
+                                    "endTime": "23:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                },
+                                {
+                                    "startTime": "00:00:00",
+                                    "endTime": "00:00:00"
+                                }
+                            ]
+                        }
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS1433/1434;SmartConfig/LivestockCrossBoundary;畜类越界。enable(boolean):0关/1开;direction(int):0双向/1进入/2离开;sensitivityRange(string):只读min,max无单位,设置忽略;sensitivity(int):1~100;showBox/showLine(boolean):识别框/边界0隐藏/1显示;resolution(string):宽*高;coordinateRange(int):只读点上限,区域4/越界2点(非配置数/像素),忽略设置;points(array):LineCoordinates,区域3~4/越界2点按边界序,数量=LineCoordinatesNum;points[].x/y(int):resolution左上原点px;light/sound.enabled(boolean):0关/1开;light.durationRange(string):只读min,max秒,忽略设置;light.duration(int):1~60秒;sound.timesRange(string):只读min,max次,忽略设置;sound.times(int):1~10次;light/sound.mode(int):0全天/1夜间/2自定义(夜依设备昼夜状态);light/sound.periods(array):LightAlarmPeriod/AudioAlarmPeriod,APP下发和设备上报各固定4段,空槽起止均填00:00:00,仅mode2生效,HH:mm:ss-HH:mm:ss;periods[].startTime/endTime(string):本地HH:mm:ss,00:00:00~23:59:59,起>止跨夜,相同无效"
+                }
+            ],
+            "functions": [],
+            "events": [
+                {
+                    "code": "hdAlarm",
+                    "name": "人形侦测告警",
+                    "eventType": "WARNING",
+                    "outputData": [
+                        {
+                            "code": "chn",
+                            "name": "视频通道",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，对应原离线推送 chn，视频通道号从1开始；当前单通道IPC固定为1，不是主/子码流索引，也不是P2P会话ID。"
+                        },
+                        {
+                            "code": "code",
+                            "name": "原离线推送告警码",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，原离线推送 pushAlarm 对外使用的整数告警码，使用 ALARM_CONTENT_T.m_enCode 映射后的值；不是设备内部 ALARM_CODE_* 数值，也不是事件名称 code、图片 ossCode 或通用故障错误码。仅上报22（人形告警触发），active 固定为 true；不发送23结束事件；例如22。"
+                        },
+                        {
+                            "code": "active",
+                            "name": "告警状态",
+                            "dataType": "boolean",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，固定为true，表示人形告警触发且code必须为22；结束不发送本事件，不表示侦测配置开关。"
+                        },
+                        {
+                            "code": "pic",
+                            "name": "告警图片",
+                            "dataType": "object",
+                            "enumList": "",
+                            "jsonSampleForObject": {
+                                "ossCode": "storage01",
+                                "ossKey": "alarm/sample.jpg",
+                                "w": 1920,
+                                "h": 1080
+                            },
+                            "jsonSampleForArray": "",
+                            "des": "可选，告警图片存储引用，仅active=true且图片上传成功时携带；不携带表示无可用图片。ossCode(string):图片存储标识，例如storage01；ossKey(string):图片存储对象键，例如alarm/sample.jpg；w(int)/h(int):图片宽高，单位像素，例如1920/1080。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "人形侦测告警触发通知；沿用旧 AlarmHandle 离线推送只发送开始事件的行为，code固定为22且active=true，不发送23结束事件。保留chn，不区分区域入侵与越界；仅图片上传成功时携带pic，本事件不要求target。"
+                },
+                {
+                    "code": "vdAlarm",
+                    "name": "车形侦测告警",
+                    "eventType": "WARNING",
+                    "outputData": [
+                        {
+                            "code": "chn",
+                            "name": "视频通道",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，对应原离线推送 chn，视频通道号从1开始；当前单通道IPC固定为1，不是主/子码流索引，也不是P2P会话ID。"
+                        },
+                        {
+                            "code": "code",
+                            "name": "原离线推送告警码",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，原离线推送 pushAlarm 对外使用的整数告警码，使用 ALARM_CONTENT_T.m_enCode 映射后的值；不是设备内部 ALARM_CODE_* 数值，也不是事件名称 code、图片 ossCode 或通用故障错误码。仅上报28（车形告警触发），active 固定为 true；不发送29结束事件；例如28。"
+                        },
+                        {
+                            "code": "active",
+                            "name": "告警状态",
+                            "dataType": "boolean",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，固定为true，表示车形告警触发且code必须为28；结束不发送本事件，不表示侦测配置开关。"
+                        },
+                        {
+                            "code": "pic",
+                            "name": "告警图片",
+                            "dataType": "object",
+                            "enumList": "",
+                            "jsonSampleForObject": {
+                                "ossCode": "storage01",
+                                "ossKey": "alarm/sample.jpg",
+                                "w": 1920,
+                                "h": 1080
+                            },
+                            "jsonSampleForArray": "",
+                            "des": "可选，告警图片存储引用，仅active=true且图片上传成功时携带；不携带表示无可用图片。ossCode(string):图片存储标识，例如storage01；ossKey(string):图片存储对象键，例如alarm/sample.jpg；w(int)/h(int):图片宽高，单位像素，例如1920/1080。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "车形侦测告警触发通知；沿用旧 AlarmHandle 离线推送只发送开始事件的行为，code固定为28且active=true，不发送29结束事件。保留chn，不区分区域入侵与越界；仅图片上传成功时携带pic，本事件不要求target。"
+                },
+                {
+                    "code": "adAlarm",
+                    "name": "禽畜侦测告警",
+                    "eventType": "WARNING",
+                    "outputData": [
+                        {
+                            "code": "chn",
+                            "name": "视频通道",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，对应原离线推送 chn，视频通道号从1开始；当前单通道IPC固定为1，不是主/子码流索引，也不是P2P会话ID。"
+                        },
+                        {
+                            "code": "code",
+                            "name": "原离线推送告警码",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，原离线推送 pushAlarm 对外使用的整数告警码，使用 ALARM_CONTENT_T.m_enCode 映射后的值；不是设备内部 ALARM_CODE_* 数值，也不是事件名称 code、图片 ossCode 或通用故障错误码。仅上报38（禽类触发）或40（畜类触发）；38要求target=poultry，40要求target=livestock，active固定为true；不发送39/41结束事件；例如40。"
+                        },
+                        {
+                            "code": "target",
+                            "name": "目标类别",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，仅允许poultry（禽类）或livestock（畜类）；poultry对应code=38，livestock对应code=40，active固定为true。每条事件只表示一个目标类别，不能使用person、vehicle或具体动物名称；例如livestock。"
+                        },
+                        {
+                            "code": "active",
+                            "name": "告警状态",
+                            "dataType": "boolean",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，固定为true，表示告警触发；target=poultry对应code=38，target=livestock对应code=40。结束不发送本事件，不表示侦测配置开关。"
+                        },
+                        {
+                            "code": "pic",
+                            "name": "告警图片",
+                            "dataType": "object",
+                            "enumList": "",
+                            "jsonSampleForObject": {
+                                "ossCode": "storage01",
+                                "ossKey": "alarm/sample.jpg",
+                                "w": 1920,
+                                "h": 1080
+                            },
+                            "jsonSampleForArray": "",
+                            "des": "可选，告警图片存储引用，仅active=true且图片上传成功时携带；不携带表示无可用图片。ossCode(string):图片存储标识，例如storage01；ossKey(string):图片存储对象键，例如alarm/sample.jpg；w(int)/h(int):图片宽高，单位像素，例如1920/1080。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "禽类或畜类侦测告警触发通知；沿用旧 AlarmHandle 离线推送只发送开始事件的行为，不发送39/41结束事件。每条事件只表示一个target，仅使用poultry/true/38或livestock/true/40组合，不区分区域入侵与越界；仅图片上传成功时携带pic。"
+                }
+            ]
+        },
+        {
+            "code": "power",
+            "name": "电源",
+            "attrs": [
+                {
+                    "code": "batteryPercent",
+                    "name": "电池电量",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1112状态通知字段RESPONSE_PARAM/BatteryPercent；面向用户显示的电池电量，只读，单位%，取值0~100，例如80表示80%；不是未经换算的原始电量。"
+                },
+                {
+                    "code": "batteryTemp",
+                    "name": "电池温度",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1112状态通知字段RESPONSE_PARAM/DevBatteryTemp；电池温度，只读，单位摄氏度，整数值，例如25表示25摄氏度、-10表示零下10摄氏度；不是低温限制阈值。"
+                },
+                {
+                    "code": "chargeState",
+                    "name": "充电状态",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1112扩展字段RESPONSE_PARAM/ChargeStatus；充电状态，只读整数，对应BATTERY_CHARGE_STATUS_E；0未充电、1慢充、2普充、3快充、4已充满、100高温禁止充电、101低温禁止充电，例如2表示普充。"
+                },
+                {
+                    "code": "chargeCurrent",
+                    "name": "充电电流",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "对齐旧maintain模块WM/chi上报口径；外部MCU采集的充电电流，只读整数，单位mA，来自charge_param_t.ibat；需启用SUPPORT_GET_CHARGE_CURRENT。"
+                },
+                {
+                    "code": "chargeVoltage",
+                    "name": "充电电压",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "对齐旧maintain模块WM/chv上报口径：充电输入侧VBUS电压，只读整数，单位mV，例如5000表示5V；maintain在vbus≤2600mV时归零上报。不等同于电池端电压，电池端电压由batteryVoltage表示。"
+                },
+                {
+                    "code": "batteryVoltage",
+                    "name": "电池电压",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "对齐旧maintain模块WM/bv上报口径：电池端电压，只读整数，单位mV，例如4000表示4.0V；读取来源为MCU接口serial_get_bat_voltage()；启用SUPPORT_GET_CHARGE_CURRENT时也可由charge_param_t.vbat以maintain键bav上报。不同于充电输入侧电压chargeVoltage。"
+                },
+                {
+                    "code": "funcLimitMask",
+                    "name": "当前功能限制",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1112扩展字段RESPONSE_PARAM/FunctionLimt；低电量或低温导致的功能限制位掩码，只读整数；0无限制、位值1限制升级、2限制喇叭、4限制云台，可按位或组合，例如7表示三项均受限。"
+                },
+                {
+                    "code": "funcLimitReason",
+                    "name": "功能限制原因",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1112扩展字段RESPONSE_PARAM/FunctionLimtReason；当前功能限制原因，只读整数；0无限制、1低电量、2温度过低，例如1表示低电量限制。"
+                }
+            ],
+            "functions": [],
+            "events": [
+                {
+                    "code": "solarChargeAlarm",
+                    "name": "太阳能充电告警",
+                    "eventType": "ERROR",
+                    "outputData": [
+                        {
+                            "code": "chn",
+                            "name": "告警通道",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，对应原离线推送 chn；当前IPC固定为1，用于保持原告警上报格式，不表示SD卡槽号、充电接口号或主/子码流索引。"
+                        },
+                        {
+                            "code": "code",
+                            "name": "原离线推送告警码",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，原离线推送 pushAlarm 对外发送的整数告警码，使用 ALARM_CONTENT_T.m_enCode 映射后的值；不是设备内部 ALARM_CODE_* 数值，也不是事件名称 code、图片 ossCode 或通用故障错误码。仅允许37（ALARM_TST_SOLARY_CHARGE_ABNORMAL，充电异常）或36（ALARM_TST_SOLARY_CHARGE_NORMAL，充电恢复正常）；37要求active=true，36要求active=false；例如37。"
+                        },
+                        {
+                            "code": "active",
+                            "name": "异常状态",
+                            "dataType": "boolean",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，true表示太阳能充电异常且code必须为37，false表示异常恢复且code必须为36；不等同于普通充电状态chargeState。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "太阳能充电异常或恢复通知，保留原pushAlarm的code=37/36和chn=1，code必须与active一致。异常持续期间可再次上报提醒，不代表新发生一次异常；本事件不要求target或pic，不新增电压、电流、温度异常子码，电量及充电数值由power属性查询。"
+                }
+            ]
+        },
+        {
+            "code": "network",
+            "name": "网络",
+            "attrs": [
+                {
+                    "code": "dhcpEnable",
+                    "name": "LAN DHCP开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议305/325字段LANConfig/DHCP；LAN接口DHCP开关，0使用静态地址、1自动获取地址，例如1。"
+                },
+                {
+                    "code": "ip",
+                    "name": "LAN IP地址",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议305/325字段LANConfig/IPAddress；LAN接口静态IPv4地址，点分十进制格式，例如\"192.168.1.100\"。"
+                },
+                {
+                    "code": "netmask",
+                    "name": "LAN子网掩码",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议305/325字段LANConfig/Netmask；LAN接口IPv4子网掩码，例如\"255.255.255.0\"。"
+                },
+                {
+                    "code": "gateway",
+                    "name": "LAN默认网关",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议305/325字段LANConfig/Gateway；LAN接口IPv4默认网关，例如\"192.168.1.1\"。"
+                },
+                {
+                    "code": "dns1",
+                    "name": "LAN主DNS服务器",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议305/325字段LANConfig/DNS1；LAN接口主DNS服务器IPv4地址，例如\"8.8.8.8\"。"
+                },
+                {
+                    "code": "dns2",
+                    "name": "LAN备用DNS服务器",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议305/325字段LANConfig/DNS2；LAN接口备用DNS服务器IPv4地址，例如\"8.8.4.4\"。"
+                },
+                {
+                    "code": "mtu",
+                    "name": "LAN MTU",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议305/325字段LANConfig/MTU；LAN接口最大传输单元，单位字节，例如1500。"
+                },
+                {
+                    "code": "status",
+                    "name": "网络运行状态",
+                    "dataType": "object",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "wire": {
+                            "mac": "",
+                            "ipMode": "STATIC",
+                            "ip": "",
+                            "netmask": "",
+                            "gateway": "",
+                            "dns1": "",
+                            "dns2": "",
+                            "mtu": 0
+                        },
+                        "wifi": {
+                            "mac": "",
+                            "ip": "",
+                            "netmask": "",
+                            "gateway": "",
+                            "ssid": "",
+                            "operationMode": "",
+                            "accessPoint": "",
+                            "bitrate": "",
+                            "frequency": "",
+                            "encryptType": "",
+                            "linkQuality": 0,
+                            "signalLevel": 0,
+                            "noise": 0
+                        },
+                        "cloud": {
+                            "loginState": 0,
+                            "deviceId": ""
+                        },
+                        "qrUrl": ""
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1026查询，只读，示例仅示格式。wire为当前所选网络接口（不限有线，WIRE_NETWORK）：mac(string)MAC；ipMode(string)STATIC静态/DHCP自动；ip/netmask/gateway/dns1/dns2(string)IPv4地址；mtu(int)最大传输单元，字节。wifi为可选无线状态（WIRELESS_NETWORK）：mac/ip/netmask/gateway/ssid(string)；operationMode/accessPoint/encryptType(string)信息；bitrate/frequency(string)保留原文及单位；linkQuality(int)不按百分比解释；signalLevel/noise(int)。cloud为云连接信息（CLOUD）：loginState(int)0未登录/1已登录；deviceId(string)云ID；qrUrl(string)二维码URL，对应QRCODE_URL/Url。无值示例为空字符串。"
+                },
+                {
+                    "code": "accessType",
+                    "name": "网络接入类型",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1524的NetworkType及DDNS字段net_access_type；只读网络接入类型，统一读取IOTCameraConfig.NetworkType；旧配置WiFi映射2、有线映射1、4G映射3、AP及其他值映射0。物模型编码保持0未知、1有线、2 WiFi、3 4G，不单独表示AP；沿用旧配置更新时机，切网瞬间可能与network.status的运行态采样不同，不代表网络已连通，例如3表示4G。"
+                },
+                {
+                    "code": "devApn",
+                    "name": "接入名称",
+                    "dataType": "string",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS1524 DevAPN，只读接入名称；按IOTCameraConfig.NetworkType取值：AP取astAPCfg.ApDevApn原值；WiFi取bindcfg.router_ssid并调用旧urlencode；4G取当前运营商缓存，识别后转中文再URL编码，保留BOM前缀%EF%BB%BF，未识别时原文URL编码；有线/其他返回eth0。URL编码空格为+、转义字节为大写%HH，WiFi/4G按旧URL规则解码。AP/WiFi配置为空返回空字符串；4G缓存为空或不可读时省略属性，不覆盖已有值。例：IPC-AP；WiFi 01→WiFi+01；中国电信→%EF%BB%BF%E4%B8%AD%E5%9B%BD%E7%94%B5%E4%BF%A1。"
+                },
+                {
+                    "code": "cellSignalRsrp",
+                    "name": "4G参考信号接收功率（RSRP）",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "4G参考信号接收功率，只读，单位dBm，例如-95；原network.cellSignal.rsrp。"
+                },
+                {
+                    "code": "cellSignalRsrq",
+                    "name": "4G参考信号接收质量（RSRQ）",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "4G参考信号接收质量，只读，单位dB，例如-8；原network.cellSignal.rsrq。"
+                },
+                {
+                    "code": "cellSignalRssi",
+                    "name": "4G接收信号强度（RSSI）",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "4G接收信号强度，只读，单位dBm，例如-66；原network.cellSignal.rssi。"
+                },
+                {
+                    "code": "cellSignalSnr",
+                    "name": "4G信噪比（SNR）",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "4G信噪比或信干噪比，只读，单位dB，例如16；原network.cellSignal.snr。"
+                },
+                {
+                    "code": "netOptimizeState",
+                    "name": "切卡执行状态",
+                    "dataType": "object",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "mode": 5,
+                        "state": 2,
+                        "iccid": "89860000000000000002",
+                        "errCode": 0
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS1131切卡状态，只读；记录最近一次已受理手动请求，不含带宽/延迟/稳定性。mode(int,无单位):2切另一卡/4主卡(电信)/5副卡(移动)，无请求省略。state(int,无单位):0无请求/1执行中/2成功/3失败/4已在目标卡；成功须目标卡实际使用且蜂窝联网，等待联网保持1；切卡失败或目标卡联网超时为3。iccid(string):每次更新实读当前卡，不用请求目标/最优卡；未取为空串，变化不代表成功。errCode(int,无单位):失败填实际码(5超时/49 USB异常/50 AT异常/57 ICCID读取异常)，非失败0；未受理请求不覆盖旧状态；state4时0且netOptimize.result=-200。受理置1，结束置2/3/4；更新为完整对象；无请求初值state=0、iccid空、errCode=0。状态变化上报，断线缓存且连接恢复补报，可主动读；断线不等于失败，无最终态未确认；普通联网/自动切卡不判本请求成功。"
+                },
+                {
+                    "code": "curIccid",
+                    "name": "当前ICCID",
+                    "dataType": "string",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "当前使用的SIM/eSIM卡ICCID，只读字符串；对应DDNS字段iccid及TPS 1533字段RESPONSE_PARAM/ICCID，例如\"89860000000000000001\"；示例为虚构号码，未获取时可为空字符串。"
+                },
+                {
+                    "code": "iccid1",
+                    "name": "ICCID卡1",
+                    "dataType": "string",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "SIM/eSIM卡1的ICCID，只读字符串，对应DDNS字段iccid1，例如\"89860000000000000001\"；示例为虚构号码，不代表当前正在使用卡1，未获取时可为空字符串。"
+                },
+                {
+                    "code": "iccid2",
+                    "name": "ICCID卡2",
+                    "dataType": "string",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "SIM/eSIM卡2的ICCID，只读字符串，对应DDNS字段iccid2，例如\"89860000000000000002\"；示例为虚构号码，不代表当前正在使用卡2，未获取时可为空字符串。"
+                },
+                {
+                    "code": "bestIccid",
+                    "name": "当前最优ICCID",
+                    "dataType": "string",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "当前选择的最优SIM/eSIM卡ICCID，只读字符串，对应DDNS字段iccidbest，例如\"89860000000000000001\"；示例为虚构号码，不保证与当前使用卡相同，未获取时可为空字符串。"
+                },
+                {
+                    "code": "cellInfo",
+                    "name": "基站定位信息",
+                    "dataType": "array",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": [
+                        {
+                            "connected": true,
+                            "mcc": 460,
+                            "mnc": 3,
+                            "lac": 12345,
+                            "cellId": 12345678,
+                            "rss": -95
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "DDNS cellInfo只读基站定位原始数据，最多5小区(服务/邻区缓存)；不含经纬度/精度，云端解析。[].connected(boolean):1服务/0邻区，非联网状态；[].mcc/mnc(int):国家码/网络码，十进制无单位；[].lac(int):TAC,0~65535,原十六进制转十进制；[].cellId(long):0~4294967295,无符号32位值以64位承载，原十六进制转十进制；[].rss(int):RSRP(非RSSI),dBm,-999无有效值。无小区为[]，不代表定位成功；样例见jsonSampleForArray。"
+                }
+            ],
+            "functions": [
+                {
+                    "code": "netOptimize",
+                    "name": "网络切卡",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "mode",
+                            "name": "切卡模式",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，仅允许2、4、5；2切到另一张卡（目标以受理请求时的当前卡确定），4切到主卡（电信卡），5切到副卡（移动卡）；不开放0、1、3。"
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "请求受理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "沿用TPS 1131回执：0表示切卡请求已受理，不表示切卡完成；-200表示模式4/5已在目标卡，无需切换，对应netOptimizeState.state=4、errCode=0；-486表示正在优化或切卡，本次请求按忙拒绝，同模式重复调用也返回-486且不重新执行；其他错误码保持原有含义。执行进度和最终结果通过netOptimizeState获取。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1131字段REQUEST_PARAM/Mode；一次性手动切卡功能，不是持久配置；仅在当前使用蜂窝网络且具备双卡能力时可调用，不包含测速及1130确认交互。设备端负责防重复：执行期间无论同模式还是不同模式调用均返回result=-486，不重新执行、不重新计算目标，也不覆盖正在执行的状态；模式4/5已在目标卡时不切换，返回result=-200。执行进度和最终结果通过network.netOptimizeState读取及上报，切卡期间可能断开连接。模式2完成后再次调用相同模式视为新的切卡请求；回执不确定时不得自动重发。"
+                },
+                {
+                    "code": "portmapDebug",
+                    "name": "端口映射调试",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "ip",
+                            "name": "服务器IP",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，端口映射调试服务器的IPv4地址，字符串格式，例如\"192.168.1.10\"；不接受域名、IPv6地址或带端口的地址。"
+                        },
+                        {
+                            "code": "port",
+                            "name": "服务器端口",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填，沿用旧MQTT字符串端口，例如\"9000\"；完整转换为十进制整数后检查1~65535，不接受JSON数字、空串、尾部非法字符或溢出值。"
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示调试服务器目标已成功设置；不表示端口映射已连通或调试测试已完成。非0表示目标参数无效、设备未就绪或设置失败。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "SIoT MQTT函数portmapDebug；指定端口映射调试服务器；ip(string)为服务器IPv4地址，例如\"192.168.1.10\"；port(string)为十进制端口字符串，范围1~65535，例如\"9000\"。复用旧MQTT端口映射任务队列，不表示端口映射已连通。"
+                }
+            ],
+            "events": []
+        },
+        {
+            "code": "time",
+            "name": "时间配置",
+            "attrs": [
+                {
+                    "code": "timeMode",
+                    "name": "时间模式",
+                    "dataType": "enum",
+                    "rwType": "rw",
+                    "enumList": [
+                        {
+                            "value": "MANUAL",
+                            "key": "MANUAL"
+                        },
+                        {
+                            "value": "NTP",
+                            "key": "NTP"
+                        },
+                        {
+                            "value": "SEETONG",
+                            "key": "SEETONG"
+                        }
+                    ],
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议202/222字段TimeConfig/TimeMode；设备当前时间获取和校时模式，MANUAL手动、NTP网络校时、SEETONG平台校时，例如\"MANUAL\"；NTP模式仅在SUPPORT_NTPTIME功能宏开启时生效。"
+                },
+                {
+                    "code": "timeZone",
+                    "name": "时区",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议202/222字段TimeConfig/TimeZone；设备标准时区整数编码，标准UTC偏移分钟数+720，例如1200表示UTC+8、720表示UTC；夏令时另行配置。"
+                },
+                {
+                    "code": "ntpServer",
+                    "name": "NTP服务器地址",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议202/222字段NTPConfig/ServerIP；NTP校时服务器IP或域名，例如\"time.windows.com\"；仅在SUPPORT_NTPTIME功能宏开启时解析、保存并生效。"
+                },
+                {
+                    "code": "ntpPort",
+                    "name": "NTP服务器端口",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议202/222字段NTPConfig/ServerPort；NTP校时服务器端口，例如123；仅在SUPPORT_NTPTIME功能宏开启时解析、保存并生效。"
+                },
+                {
+                    "code": "ntpInterval",
+                    "name": "NTP校时间隔",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议202/222字段NTPConfig/RefreshInterval；NTP自动校时刷新间隔，单位秒，例如60表示每60秒校时一次；仅在SUPPORT_NTPTIME功能宏开启时解析、保存并生效。"
+                },
+                {
+                    "code": "dstEnable",
+                    "name": "夏令时开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议202/222字段DST/Enable；夏令时开关，0关闭、1开启，例如1表示开启。"
+                },
+                {
+                    "code": "dstStart",
+                    "name": "夏令时开始规则",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议202/222字段DST/StartTime；夏令时开始规则，格式MmmWwDdTHH:mm:ss；mm为两位月份01~12，w为周序号1~5（5表示最后一次），d为星期0~6（周日至周六）；例如M03W2D0T02:00:00表示每年3月第2个周日02:00:00。"
+                },
+                {
+                    "code": "dstEnd",
+                    "name": "夏令时结束规则",
+                    "dataType": "string",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议202/222字段DST/EndTime；夏令时结束规则，格式MmmWwDdTHH:mm:ss；mm为两位月份01~12，w为周序号1~5（5表示最后一次），d为星期0~6（周日至周六）；例如M11W1D0T02:00:00表示每年11月第1个周日02:00:00。"
+                },
+                {
+                    "code": "dstOffset",
+                    "name": "夏令时偏移量",
+                    "dataType": "int",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议202/222字段DST/Delta；夏令时相对标准时间的偏移量，单位分钟，例如60表示增加1小时。"
+                }
+            ],
+            "functions": [
+                {
+                    "code": "getDeviceTime",
+                    "name": "获取设备时间",
+                    "method": "",
+                    "inputData": [],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "查询结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示成功获取设备当前时间；非0表示读取失败，此时不返回有效时间数据。"
+                        },
+                        {
+                            "code": "deviceTime",
+                            "name": "设备本地时间",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "对应TPS 1524字段DevTime；设备本地时间，格式yyyy-MM-dd HH:mm:ss，精确到秒，例如2026-11-14 15:30:00；沿用原设备时间显示逻辑，不是UTC时间字符串。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1524设备时间查询的物模型拆分功能；无入参，忽略调用方附带的参数；MANUAL和NTP时间模式均可查询，不修改时间、时区或校时配置。成功时仅返回result、deviceTime，时区通过time.timeZone属性获取，不随本功能返回；设备时间不作为属性周期上报，页面按需调用获取;\n返回示例：{\"result\":0,\"deviceTime\":\"2026-11-14 15:30:00\"};"
+                },
+                {
+                    "code": "setTime",
+                    "name": "设置系统时间",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "time",
+                            "name": "时间",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；设备本地时间，格式yyyy-MM-dd HH:mm:ss，日期与时间之间也可使用T，精确到秒，例如2026-11-09 10:00:00；需与timeZone一起提供。"
+                        },
+                        {
+                            "code": "timeZone",
+                            "name": "时区",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；设备标准时区整数编码，标准UTC偏移分钟数+720；例如1200表示UTC+8、720表示UTC，夏令时另行配置；需与time一起提供。"
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示设备已成功处理本次时间及时区设置；非0表示设置失败或请求被拒绝。此结果不代表设备后续时间源同步状态。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议1005字段Time、TimeZone；一次性设置设备当前时间和时区，仅在timeMode为MANUAL时调用;\ntime(string):设备本地时间，格式yyyy-MM-dd HH:mm:ss，例如2026-09-30 10:00:00；日期与时间之间也可使用T，例如2026-09-30T10:00:00；精确到秒;\ntimeZone(int):设备时区整数编码，计算方式为标准UTC偏移分钟数+720；例如UTC为720、UTC+8为1200、UTC-5为420、UTC+5:30为1050；不使用+08:00或Asia/Shanghai等字符串，夏令时另行配置;\n参数示例：{\"time\":\"2026-09-30 10:00:00\",\"timeZone\":1200}，表示UTC+8时区的2026年9月30日10时00分00秒;"
+                }
+            ],
+            "events": []
+        },
+        {
+            "code": "remoteNetwork",
+            "name": "异地组网",
+            "attrs": [
+                {
+                    "code": "openStatus",
+                    "name": "开通状态",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "异地组网开通状态（1：开启，0：关闭）"
+                }
+            ],
+            "functions": [],
+            "events": []
+        },
+        {
+            "code": "aiSearch",
+            "name": "AI语义搜索",
+            "attrs": [
+                {
+                    "code": "serviceEnabled",
+                    "name": "AI搜索服务",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "AI搜索服务开通状态，1已开通、0未开通，例如1。"
+                },
+                {
+                    "code": "uploadEnabled",
+                    "name": "文件上传",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "文件上传功能开启状态，1开启、0关闭，例如1。"
+                }
+            ],
+            "functions": [],
+            "events": []
+        },
+        {
+            "code": "system",
+            "name": "系统维护",
+            "attrs": [
+                {
+                    "code": "maxUptime",
+                    "name": "最大运行时间",
+                    "dataType": "int",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议207字段MAX_UPTIME；设备保存的累计运行（老化）时间记录，单位秒，只读，例如3600表示累计1小时；不是单次连续运行时间。"
+                },
+                {
+                    "code": "systemConfigString",
+                    "name": "系统功能控制字符串",
+                    "dataType": "string",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS IPC 1020响应字段RESPONSE_PARAM/SystemConfigString；返回设备当前生成的原始能力字符串，只读，不拆分或回写。"
+                },
+                {
+                    "code": "algorithmId",
+                    "name": "算法能力集",
+                    "dataType": "string",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS IPC 1020响应字段AvailableAlId/algorithmId；字符串，多个算法ID以|分隔，具体值以设备实际支持能力为准。"
+                },
+                {
+                    "code": "vaServiceId",
+                    "name": "增值服务能力集",
+                    "dataType": "string",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS IPC 1020响应字段va_service/vaSeviceId；字符串，多个服务ID以|分隔，字段映射保留TPS原拼写。"
+                },
+                {
+                    "code": "capabilityV2List",
+                    "name": "工程商V2能力集",
+                    "dataType": "string",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1800响应字段RESPONSE_PARAM/CapabilityV2List；返回设备当前生成的V2能力原始字符串，只读，不解析成数组。"
+                },
+                {
+                    "code": "deviceInfo",
+                    "name": "设备信息",
+                    "dataType": "object",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "sn": "0D6690E62CD4412A",
+                        "cloudId": "251402700",
+                        "softVer": "V3.0.1.201 2026-11-09 18:00:00",
+                        "hardVer": "TD53E32",
+                        "lightType": 4,
+                        "lightValue": 80,
+                        "audioInputType": 0,
+                        "mod4gVer": "EC801ECNCGR07A03M02"
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS1524 RESPONSE_PARAM身份/版本/硬件对象只读;连接/字段变化整对象上报,不周期全量;时间/网络/时区另查。sn(string):DevInfo.sn,16位大写HEX,无型号前缀。cloudId(string):DeviceYunId=get_dev_id(),十进制字符串,不补16位/非JSON数;非DDNS ID或network.status.cloud.deviceId。softVer(string):SoftVersion=GetSystemVersionInfo.fsVersion,保留OEM/版本/构建时间。hardVer(string):HardVersion,优先ReadOemFirmwareName,否则旧1524产品型号,非板卡号。HardwareConfig映射：light_board_type=>lightType(int)旧码0普IR+PWM白/1普IR/2PWM白/3PWM红外/4PWM红外+白(依设备);light_value=>lightValue(int)原值,非实时/联动亮度;audio_input_type=>audioInputType(int)原值,非麦克风音量。mod4gVer(string):SoftVersion4G模组原文,长度依返回;读缓存不触AT;不支持空,暂读失败保留有效值。ICCID/接入/IP/时区=>network.curIccid/network.accessType/network.status.wire.ip/time.timeZone;设备时间=>time.getDeviceTime。"
+                },
+                {
+                    "code": "versionInfo",
+                    "name": "版本信息",
+                    "dataType": "object",
+                    "rwType": "r",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "kernelVer": "Linux 3.10.73 armv7l",
+                        "fileSysVer": "TA38C-ONVIF-P2P V2.5.0.18 build 2015-10-28 11:54:28",
+                        "devIdentify": "TA38A3-1.0.0.0-2016040711",
+                        "fileSysIdentify": "HI3516C_TH38Q_",
+                        "hardVer": "V1.1"
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1012 RESPONSE_PARAM版本信息对象，只读；使用物模型字段名，取值来源和字符串内容保持旧1012，不包含ChannelId，不复用deviceInfo。kernelVer(string):KernelVersion=>GetSystemVersionInfo.kernelVersion，内核版本原文。fileSysVer(string):FileSystemVersion=>GetSystemVersionInfo.fsVersion，完整文件系统版本，保留旧OEM/版本/构建时间格式。devIdentify(string):DeviceIdentify=>GetSystemVersionInfo.devId，固件设备标识，非设备SN。fileSysIdentify(string):FileSystemIdentify=>FILESYSTEM_VERSION_INFO，沿用当前RTC 1012的文件系统标识，不替换为私有协议母型号标识。hardVer(string):HardVersion=>GetSystemVersionInfo.hwVersion，沿用旧1012原文，通常为PRODUCT_TYPE及旧ReadVersionInfo中的修订型号；OEM只改fsVersion，不替换hwVersion。与deviceInfo.hardVer同为字符串但来源不同，后者优先OEM名称且使用1524型号映射，不能保证值相同，也不限定为V开头版本号。以上示例仅展示格式，读取失败不登记空对象。"
+                }
+            ],
+            "functions": [
+                {
+                    "code": "reboot",
+                    "name": "设备重启",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "reboot_time",
+                            "name": "重启时间",
+                            "dataType": "enum",
+                            "enumList": [
+                                {
+                                    "key": "now",
+                                    "value": "立即重启"
+                                },
+                                {
+                                    "key": "after_five_minute",
+                                    "value": "五分钟后重启"
+                                }
+                            ],
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": ""
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示重启请求已受理，不表示设备已完成重启；非0表示请求被拒绝或未能受理。异步重启结果不能通过本字段确认。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议1007；重启设备，未携带参数时默认立即重启;\nreboot_time(enum):重启时机，now立即重启、after_five_minute五分钟后重启，例如\"now\";"
+                },
+                {
+                    "code": "reset",
+                    "name": "恢复出厂设置",
+                    "method": "",
+                    "inputData": [],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示恢复出厂设置请求已受理，不表示配置清理及设备重启均已完成；非0表示请求被拒绝或未能受理。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议1002；恢复设备出厂配置并重启。"
+                },
+                {
+                    "code": "simpleReset",
+                    "name": "简单恢复出厂",
+                    "method": "",
+                    "inputData": [],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示简单恢复出厂请求已受理，不表示清除绑定关系、云接入信息及设备连接密码的流程已完成；非0表示请求被拒绝或未能受理。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议1096；简单恢复出厂，保留有线网络配置，清除绑定关系、云接入信息和设备连接密码。"
+                },
+                {
+                    "code": "upgrade",
+                    "name": "固件升级",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "device_identify",
+                            "name": "固件版本信息",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "选填；协议保留的固件版本信息；当前业务实现只使用file_url提交升级任务，不读取本字段，允许省略。"
+                        },
+                        {
+                            "code": "file_url",
+                            "name": "固件下载地址",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；固件下载地址，必须为非空字符串且长度小于1024字节；当前升级任务使用此字段提交。"
+                        },
+                        {
+                            "code": "md5",
+                            "name": "固件MD5",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "选填；协议保留的固件MD5信息；当前业务实现不读取本字段，允许省略，不将其作为新增校验条件。"
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "受理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示固件升级任务已受理并启动，不表示下载、校验或升级已完成；非0表示任务未能受理或启动。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议1090字段REQUEST_PARAM/url、md5；向设备下发固件远程升级任务，以下为格式示例，并非实际固件信息;\ndevice_identify(string):固件版本信息，非空，例如\"V1.0.0\";\nfile_url(string):固件下载地址，非空，使用http://，对应TPS字段url，例如\"http://example.com/firmware.bin\";\nmd5(string):固件MD5，32位十六进制字符串，例如\"0123456789abcdef0123456789abcdef\";result仅表示升级请求是否受理，状态与进度通过upgradeState功能查询。"
+                },
+                {
+                    "code": "upgradeState",
+                    "name": "查询固件升级状态",
+                    "method": "",
+                    "inputData": [],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "查询受理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示状态查询请求已受理并成功读取；非0表示请求未受理或状态读取失败。result不表示升级已成功。"
+                        },
+                        {
+                            "code": "state",
+                            "name": "升级状态",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "对应TPS 1092字段RESPONSE_PARAM/State：0空闲、1下载中、2升级处理中、3升级成功、4升级失败，例如1表示下载中。"
+                        },
+                        {
+                            "code": "progress",
+                            "name": "升级进度",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "对应TPS 1092字段RESPONSE_PARAM/Progress，单位%，取值0~100，例如50表示进度50%。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 1092(获取)；无入参，查询整机固件升级状态与下载进度，不触发升级。result表示本次查询是否受理；取值示例：{\"result\":0,\"state\":1,\"progress\":50}。"
+                },
+                {
+                    "code": "setOfflinePushAlarmPause",
+                    "name": "离线推送告警暂停控制",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "enable",
+                            "name": "启动暂停或恢复",
+                            "dataType": "boolean",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；true表示启用暂停，false表示提前恢复scope指定范围的离线推送告警上报。"
+                        },
+                        {
+                            "code": "scope",
+                            "name": "范围",
+                            "dataType": "enum",
+                            "enumList": [
+                                {
+                                    "value": "全部事件",
+                                    "key": "ALL"
+                                },
+                                {
+                                    "value": "按targets暂停",
+                                    "key": "SELECTED"
+                                }
+                            ],
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；ALL表示控制全部受控离线推送告警事件，SELECTED表示控制targets指定模块或事件的离线推送告警；暂停和恢复均使用该范围。"
+                        },
+                        {
+                            "code": "targets",
+                            "name": "暂停目标列表",
+                            "dataType": "array",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": [
+                                {
+                                    "moduleCode": "alarm",
+                                    "eventCode": "hdAlarm"
+                                },
+                                {
+                                    "moduleCode": "power",
+                                    "eventCode": "solarChargeAlarm"
+                                }
+                            ],
+                            "des": "选填；scope=SELECTED时必填且非空；每项moduleCode必填，eventCode可省略，省略表示该模块下全部受控离线推送告警事件；模块及事件编码必须使用物模型中的实际编码。scope=ALL时为空数组或不传。"
+                        },
+                        {
+                            "code": "pause",
+                            "name": "暂停时长",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "选填；enable=true时必填；暂停时长为非负整数，单位分钟，沿用原HTTP返回中pause字段的名称、单位和语义；pause=0表示不持续暂停，不表示无限期暂停；正整数表示暂停指定分钟数，到期自动恢复。enable=false时可不传，传入时不参与计算。"
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示暂停或恢复设置成功；非0表示参数错误、不支持或设置失败。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "控制设备离线推送告警上报的暂停与恢复，支持全部离线推送告警或指定模块、事件；为保持原HTTP全局暂停逻辑，平台使用scope=ALL。暂停期间新产生的受控离线推送告警不入队、不补发，暂停前已入队消息仍可发送或重试；不影响其他告警上报、属性、遥测、功能应答及本地告警处理。"
+                },
+                {
+                    "code": "noWakeupRestart",
+                    "name": "无唤醒重启",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "enable",
+                            "name": "开关",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；沿用旧MQTT字符串入参，例如\"1\"或\"0\"；\"0\"关闭，后台仅在值为1时启用检查。"
+                        },
+                        {
+                            "code": "days",
+                            "name": "天数",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；沿用旧MQTT字符串整数入参，例如\"7\"；不新增天数上下限，关闭时也必须提供本字段，例如\"0\"。计数沿用原保活检查口径，连续无4G远程唤醒计数大于该值时触发重启，并非满N×24小时立即重启。"
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示请求校验通过并已调用原无唤醒重启设置逻辑；非0表示参数校验失败。原接口无返回值，本回执不保证配置已写入，也不表示设备已完成重启；功能裁剪时忽略设置并返回0。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "对应旧MQTT命令noWakeupRestart；仅设置长期无4G远程唤醒时的重启策略，不立即重启或重置计数。enable和days均为十进制整数字符串，与旧命令共用/mnt/nand/day_check及原保活检查、MCU重启流程；功能宏关闭时忽略设置并正常回执。"
+                },
+                {
+                    "code": "opsinfo",
+                    "name": "运维信息控制命令",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "enable",
+                            "name": "运维信息上报开关",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；十进制整数字符串，例如\"1\"或\"0\"；0关闭，非负非0开启，负数不修改，约定用\"-1\"表示不修改。"
+                        },
+                        {
+                            "code": "limit",
+                            "name": "每天上报上限",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；十进制整数字符串，例如\"1200\"；正数设置每日新事件额度，\"0\"不限制，负数不修改。默认1200，按设备本地日期重置；重启后计数归零。"
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示请求校验通过并已调用原运维信息控制逻辑；非0表示参数校验失败。原接口无返回值，本回执不保证配置已持久化，不表示立即上报或上报完成；功能裁剪时忽略设置并返回0。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "对应旧MQTT命令opsinfo；只更新运维信息上报控制，不修改错误码控制，与旧命令共用/mnt/nand/moc_report_ctrl.cfg。额度在新事件检查获准时消耗，不等于成功上传报文数；队列及文件中已有历史运维数据不受开关或额度拦截。功能宏关闭时忽略设置并正常回执。"
+                },
+                {
+                    "code": "errcode",
+                    "name": "错误码控制命令",
+                    "method": "",
+                    "inputData": [
+                        {
+                            "code": "enable",
+                            "name": "错误码上报开关",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；十进制整数字符串，例如\"1\"或\"0\"；0关闭，非负非0开启，负数不修改，约定用\"-1\"表示不修改。"
+                        },
+                        {
+                            "code": "limit",
+                            "name": "每天上报上限",
+                            "dataType": "string",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "必填；十进制整数字符串，例如\"1200\"；正数设置首次直接上报额度，\"0\"不限制，负数不修改。默认1200，按设备本地日期重置；重启后计数归零。"
+                        }
+                    ],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示请求校验通过并已调用原错误码控制逻辑；非0表示参数校验失败。原接口无返回值，本回执不保证配置已持久化，不表示错误码已上报完成；功能裁剪时忽略设置并返回0。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "对应旧MQTT命令errcode；只更新错误码上报控制，不修改运维信息控制，与旧命令共用/mnt/nand/moc_report_ctrl.cfg。首次直接上报获准时计数，发送失败可能缓存；历史重发只检查开关，不重复扣额度。4G休眠的低优先级错误仍沿用先缓存逻辑，不改变错误生成或缓存行为。功能宏关闭时忽略设置并正常回执。"
+                }
+            ],
+            "events": []
+        },
+        {
+            "code": "distributor",
+            "name": "工程商",
+            "attrs": [
+                {
+                    "code": "schedMaint",
+                    "name": "定时维护配置",
+                    "dataType": "object",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": {
+                        "enable": false,
+                        "day": 7,
+                        "time": "03:00:00"
+                    },
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 206(获取)/228(设置)，配置定时维护，当前维护动作是定时重启;\nenable(boolean):定时维护使能，对应MaintainConfig/Enable，0关闭、1开启，例如0;\nday(int):维护日期，对应MaintainConfig/Day，0~6为周一至周日、7为每天，例如7;\ntime(string):维护时间，对应MaintainConfig/Time，使用设备本地时间，格式HH:mm:ss，例如03:00:00；到点且未在固件升级时执行重启，不执行其他清理维护;\n取值示例：{\"enable\":false,\"day\":7,\"time\":\"03:00:00\"};"
+                },
+                {
+                    "code": "tpicEnable",
+                    "name": "TPIC开关",
+                    "dataType": "boolean",
+                    "rwType": "rw",
+                    "enumList": "",
+                    "jsonSampleForObject": "",
+                    "jsonSampleForArray": "",
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS 501/5000(获取)、521/523(设置)字段Encode/AdvanceEncodeConfig/IvpAdvanceIsp；全局TPIC开关，不区分主子码流，0关闭、1开启，例如1。"
+                }
+            ],
+            "functions": [
+                {
+                    "code": "distSimpleReset",
+                    "name": "工程商简单恢复出厂",
+                    "method": "",
+                    "inputData": [],
+                    "outputData": [
+                        {
+                            "code": "result",
+                            "name": "处理结果",
+                            "dataType": "int",
+                            "enumList": "",
+                            "jsonSampleForObject": "",
+                            "jsonSampleForArray": "",
+                            "des": "0表示工程商简单恢复出厂请求已受理，不表示恢复流程已完成；非0表示请求被拒绝或未能受理。"
+                        }
+                    ],
+                    "pubStatus": "PRE_PUBLISH",
+                    "des": "TPS协议1801；工程商简单恢复出厂，保留绑定关系、云接入信息、设备连接密码、配网信息和OSD配置。"
+                }
+            ],
+            "events": []
+        }
+    ]
+}

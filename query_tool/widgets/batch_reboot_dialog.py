@@ -184,7 +184,7 @@ class BatchRebootWorker(QObject):
             return sn, 'failed', '任务已停止'
         try:
             status, message = self.device_query.send_reboot_command(
-                dev_id, self.reboot_time, return_detail=True
+                dev_id, self.reboot_time, return_detail=True, sn=sn
             )
             return sn, status, message
         except Exception as e:

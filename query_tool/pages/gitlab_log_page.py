@@ -4,16 +4,18 @@ GitLab 日志导出页面
 """
 import os
 from collections import OrderedDict
+from threading import Event
 from datetime import datetime
 from PyQt5.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
-    QComboBox, QDateEdit, QGroupBox, QScrollArea, QWidget,
-    QFileDialog, QFrame, QPlainTextEdit, QShortcut, QSizePolicy, QTextEdit
+    QDateEdit, QGroupBox, QScrollArea, QWidget,
+    QFileDialog, QFrame, QPlainTextEdit, QShortcut, QSizePolicy, QTextEdit, QTabWidget
 )
 from PyQt5.QtCore import Qt, QDate, QThread, pyqtSignal, QSize, QEvent
 from PyQt5.QtGui import QIcon, QTextCursor, QTextDocument, QKeySequence, QColor, QTextCharFormat
 
 from .base_page import BasePage
+from .gitlab_version_page import GitLabVersionPage
 from .page_registry import register_page
 from query_tool.utils import ButtonManager, ThreadManager, config_manager
 from query_tool.utils.style_manager import StyleManager
@@ -22,6 +24,15 @@ from query_tool.utils.logger import logger
 from query_tool.utils.gitlab_api import GitLabAPI
 from query_tool.utils.excel_helper import create_gitlab_xlsx
 from query_tool.widgets import ClickableLineEdit
+from query_tool.widgets.searchable_combo import SearchableComboBox
+
+
+class AuthorComboBox(SearchableComboBox):
+    opened = pyqtSignal()
+
+    def showPopup(self):
+        self.opened.emit()
+        super().showPopup()
 
 
 class GitLabWorkerThread(QThread):
@@ -69,6 +80,7 @@ class SearchablePlainTextEdit(QPlainTextEdit):
 @register_page("GIT", order=6, icon=":/icons/system/git.png")
 class GitLabLogPage(BasePage):
     """GitLab 日志导出页面"""
+    authors_found = pyqtSignal(object, str, str, object)
     
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -96,7 +108,10 @@ class GitLabLogPage(BasePage):
         self.base_commits_cache = OrderedDict()
         self.hydrated_commits_cache = OrderedDict()
         self.authors_cache = OrderedDict()
+        self.complete_author_lists = set()
+        self.author_request = None
         
+        self.authors_found.connect(self._remember_authors)
         self.init_ui()
         self.load_config()
     
@@ -117,13 +132,20 @@ class GitLabLogPage(BasePage):
         # 内容容器
         content_widget = QWidget()
         content_layout = QVBoxLayout(content_widget)
-        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setContentsMargins(9, 9, 9, 9)
         content_layout.setSpacing(8)
         self.content_widget = content_widget
         self.content_layout = content_layout
         
         # 1. 服务器连接区
-        self.create_connection_area(content_layout)
+        self.create_connection_area(main_layout)
+        self.tabs = QTabWidget()
+        self.tabs.setStyleSheet(StyleManager.get_TAB_WIDGET())
+        main_layout.addWidget(self.tabs)
+        self.version_page = GitLabVersionPage(self._run_gitlab_request)
+        self.server_input.textChanged.connect(self.version_page.preview_server)
+        self.tabs.addTab(self.version_page, "版本定位")
+        self.tabs.addTab(scroll, "提交记录")
         
         # 2. 查询条件区
         self.create_query_area(content_layout)
@@ -132,7 +154,6 @@ class GitLabLogPage(BasePage):
         self.create_export_area(content_layout)
         
         scroll.setWidget(content_widget)
-        main_layout.addWidget(scroll)
         
         # 创建按钮组
         self.main_buttons = self.btn_manager.create_group("main")
@@ -146,6 +167,13 @@ class GitLabLogPage(BasePage):
         self._lock_static_group_heights()
         self._update_result_area_height()
     
+    def _run_gitlab_request(self, function, args, callback):
+        thread = GitLabWorkerThread(function, *args)
+        thread.finished_signal.connect(lambda result: callback(result, ""))
+        thread.error_signal.connect(lambda error: callback(None, error))
+        self.thread_mgr.add(f"gitlab-{id(thread)}", thread)
+        thread.start()
+
     def create_connection_area(self, parent_layout):
         """创建服务器连接区域"""
         self.connection_group = QGroupBox("服务器连接")
@@ -202,10 +230,8 @@ class GitLabLogPage(BasePage):
         project_label = QLabel("项目:")
         project_label.setFixedWidth(70)
         project_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.project_combo = QComboBox()
+        self.project_combo = SearchableComboBox()
         self.project_combo.setMinimumHeight(28)
-        self.project_combo.setEditable(True)
-        self.project_combo.setInsertPolicy(QComboBox.NoInsert)
         self.project_combo.setFocusPolicy(Qt.StrongFocus)  # 禁用滚轮改变值
         # 初始不显示占位文字
         self.project_combo.lineEdit().setPlaceholderText("")
@@ -228,13 +254,14 @@ class GitLabLogPage(BasePage):
         branch_label = QLabel("分支:")
         branch_label.setFixedWidth(70)
         branch_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.branch_combo = QComboBox()
+        self.branch_combo = SearchableComboBox()
         self.branch_combo.setMinimumHeight(28)
         self.branch_combo.setFocusPolicy(Qt.StrongFocus)  # 禁用滚轮改变值
         
         # 禁用滚轮事件
         self.branch_combo.wheelEvent = lambda event: event.ignore()
         
+        self.branch_combo.editTextChanged.connect(self._reset_author_choices)
         branch_layout.addWidget(branch_label)
         branch_layout.addWidget(self.branch_combo, 1)
         layout.addLayout(branch_layout)
@@ -244,10 +271,10 @@ class GitLabLogPage(BasePage):
         author_label = QLabel("提交者:")
         author_label.setFixedWidth(70)
         author_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.author_combo = QComboBox()
+        self.author_combo = AuthorComboBox()
+        self.author_combo.opened.connect(self._request_author_choices)
+        self.author_combo.lineEdit().textEdited.connect(self._request_author_choices)
         self.author_combo.setMinimumHeight(28)
-        self.author_combo.setEditable(True)
-        self.author_combo.setInsertPolicy(QComboBox.NoInsert)
         self.author_combo.setFocusPolicy(Qt.StrongFocus)  # 禁用滚轮改变值
         # 初始不显示占位文字
         self.author_combo.lineEdit().setPlaceholderText("")
@@ -454,7 +481,6 @@ class GitLabLogPage(BasePage):
         margins = self.content_layout.contentsMargins()
         used_height = margins.top() + margins.bottom()
         used_height += self._sum_visible_group_heights([
-            self.connection_group,
             self.query_group,
             self.export_group
         ])
@@ -541,11 +567,14 @@ class GitLabLogPage(BasePage):
         """断开服务器连接"""
         self.api = None
         self.is_connected = False
+        self.version_page.set_connection(None, [], self.server_input.text())
         self.projects = []
         self.branches = []
         self.base_commits_cache.clear()
         self.hydrated_commits_cache.clear()
         self.authors_cache.clear()
+        self.complete_author_lists.clear()
+        self._cancel_author_request()
         
         # 更新按钮
         self.connect_btn.setText("连接")
@@ -590,6 +619,7 @@ class GitLabLogPage(BasePage):
         """项目列表加载完成"""
         self.projects = projects
         self.is_connected = True
+        self.version_page.set_connection(self.api, projects)
         
         self.show_success(f"连接成功! 获取到 {len(projects)} 个项目")
         
@@ -639,7 +669,6 @@ class GitLabLogPage(BasePage):
     def toggle_query_conditions(self):
         """收起/展开服务器连接和查询条件区域"""
         self.query_conditions_collapsed = not self.query_conditions_collapsed
-        self.connection_group.setVisible(not self.query_conditions_collapsed)
         self.query_group.setVisible(not self.query_conditions_collapsed)
         self.toggle_conditions_btn.setText("展开" if self.query_conditions_collapsed else "收起")
         self._update_result_area_height()
@@ -676,10 +705,6 @@ class GitLabLogPage(BasePage):
         self.branches = branches
         self.show_success(f"获取到 {len(branches)} 个分支")
         
-        # 设置分支下拉框可搜索
-        self.branch_combo.setEditable(True)
-        self.branch_combo.setInsertPolicy(QComboBox.NoInsert)
-        
         # 设置 lineEdit 的样式（恢复正常背景色）
         line_edit = self.branch_combo.lineEdit()
         if line_edit:
@@ -714,96 +739,85 @@ class GitLabLogPage(BasePage):
         self.project_combo.setEnabled(True)
         self.branch_combo.setEnabled(True)
         
-        # 在提交者查询完成前，禁用这些控件
-        self.author_combo.setEnabled(False)
-        self.keyword_input.setEnabled(False)
-        self.start_date.setEnabled(False)
-        self.end_date.setEnabled(False)
-        self.export_btn.setEnabled(False)
-        self.query_btn.setEnabled(False)
-        
-        # 加载提交者列表
-        self.load_authors()
-    
+        self._reset_author_choices()
+        self.author_combo.lineEdit().setStyleSheet(StyleManager.get_COMBO_LINE_EDIT_ACTIVE())
+        self.author_combo.lineEdit().setPlaceholderText("全部提交者（可输入姓名）")
+        self.set_controls_enabled(True)
+
     def on_branch_error(self, error):
         """分支加载失败"""
         self.show_error(f"获取分支失败: {error}")
         self.project_combo.setEnabled(True)
     
-    def load_authors(self):
-        """加载提交者列表"""
-        branch = self.branch_combo.currentData()
-        cache_key = (self.current_project or '', branch or '')
-        cached_authors = self._cache_get_authors(cache_key)
-        if cached_authors is not None:
-            self.on_authors_loaded(cached_authors)
+    def _selected_branch(self):
+        text = self.branch_combo.currentText().strip()
+        index = self.branch_combo.findText(text)
+        return self.branch_combo.itemData(index) if index >= 0 else text
+
+    def _reset_author_choices(self):
+        self._cancel_author_request()
+        self.author_combo.lineEdit().setPlaceholderText("全部提交者（可输入姓名）")
+        key = (self.current_project, self._selected_branch())
+        self._set_author_choices(self._cache_get_authors(key) or [], "")
+
+    def _cancel_author_request(self):
+        if self.author_request is not None:
+            self.author_request.set()
+            self.author_request = None
+
+    def _request_author_choices(self):
+        api = self.api
+        project, branch = self.current_project, self._selected_branch()
+        key = (project, branch)
+        if (not self.is_connected or not project or not branch or
+                self.author_request is not None or key in self.complete_author_lists):
             return
+        request = self.author_request = Event()
+        self.author_combo.lineEdit().setPlaceholderText("正在加载当前分支的提交者…")
 
-        self.show_progress("正在获取提交者列表...")
-        
-        thread = GitLabWorkerThread(self.get_authors)
-        thread.finished_signal.connect(self.on_authors_loaded)
-        thread.error_signal.connect(self.on_authors_error)
-        thread.finished.connect(lambda: thread.deleteLater())
-        self.thread_mgr.add("authors", thread)
-        thread.start()
-    
-    def get_authors(self):
-        """获取项目的所有提交者"""
-        branch = self.branch_combo.currentData()
-        commits = self._get_base_commits(self.current_project, branch, "2000-01-01", None)
-        
-        authors = set()
-        for c in commits:
-            author = c.get('author_name', '')
-            if author:
-                authors.add(author)
+        def found(names):
+            self.authors_found.emit(api, project, branch, names)
 
-        author_list = sorted(list(authors))
-        self._cache_set_authors((self.current_project or '', branch or ''), author_list)
-        return author_list
-    
-    def on_authors_loaded(self, authors):
-        """提交者列表加载完成"""
+        def loaded(_, error):
+            if self.author_request is not request:
+                return
+            self.author_request = None
+            self.author_combo.lineEdit().setPlaceholderText("全部提交者（可输入姓名）")
+            if error:
+                self.show_warning("提交者列表加载失败，可重新展开或直接输入姓名查询")
+            else:
+                if key not in self.authors_cache:
+                    self._cache_set_authors(key, [])
+                self.complete_author_lists.add(key)
+
+        self._run_gitlab_request(api.get_branch_authors, (project, branch, request, found), loaded)
+
+    def _set_author_choices(self, names, text):
         self.author_combo.clear()
-        
-        for author in authors:
-            self.author_combo.addItem(author, author)
-        
+        self.author_combo.addItems(names)
         self.author_combo.setCurrentIndex(-1)
-        
-        # 恢复提交者下拉框的样式和占位文字
-        self.author_combo.lineEdit().setStyleSheet(StyleManager.get_COMBO_LINE_EDIT_ACTIVE())
-        self.author_combo.lineEdit().setPlaceholderText("全部提交者")
-        
-        # 提交者查询完成后，启用所有控件
-        self.author_combo.setEnabled(True)
-        self.keyword_input.setEnabled(True)
-        self.start_date.setEnabled(True)
-        self.end_date.setEnabled(True)
-        self.export_btn.setEnabled(True)
-        self.query_btn.setEnabled(True)
-        
-        self.show_success(f"获取到 {len(authors)} 个提交者")
-    
-    def on_authors_error(self, error):
-        """提交者加载失败"""
-        self.show_warning(f"获取提交者失败: {error}")
-        self.author_combo.clear()
-        self.author_combo.setCurrentIndex(-1)
-        
-        # 即使失败也恢复样式和占位文字
-        self.author_combo.lineEdit().setStyleSheet(StyleManager.get_COMBO_LINE_EDIT_ACTIVE())
-        self.author_combo.lineEdit().setPlaceholderText("全部提交者")
-        
-        # 即使失败也启用所有控件
-        self.author_combo.setEnabled(True)
-        self.keyword_input.setEnabled(True)
-        self.start_date.setEnabled(True)
-        self.end_date.setEnabled(True)
-        self.export_btn.setEnabled(True)
-        self.query_btn.setEnabled(True)
-    
+        self.author_combo.setEditText(text)
+
+    def _remember_authors(self, api, project, branch, names):
+        if api is not self.api:
+            return
+        key = (project, branch)
+        authors = sorted(set(self._cache_get_authors(key) or []).union(names))
+        self._cache_set_authors(key, authors)
+        if key == (self.current_project, self._selected_branch()):
+            text = self.author_combo.currentText()
+            was_empty = self.author_combo.count() == 0
+            editor = self.author_combo.lineEdit()
+            cursor = editor.cursorPosition()
+            self._set_author_choices(authors, text)
+            editor.setCursorPosition(cursor)
+            if text and editor.hasFocus() and self.author_combo.findText(text) < 0:
+                completer = self.author_combo.completer()
+                completer.setCompletionPrefix(text)
+                completer.complete()
+            elif was_empty and authors and not text and editor.hasFocus():
+                self.author_combo.showPopup()
+
     def on_browse(self):
         """选择保存目录"""
         current_path = self.path_input.text().strip()
@@ -824,15 +838,12 @@ class GitLabLogPage(BasePage):
 
     def _get_query_context(self, require_save_dir=False):
         """获取当前查询上下文"""
-        project_path = self.project_combo.currentData()
-        if not project_path:
-            project_path = self.project_combo.currentText().replace("★ ", "").strip()
+        project_text = self.project_combo.currentText().strip()
+        project_index = self.project_combo.findText(project_text)
+        project_path = self.project_combo.itemData(project_index) if project_index >= 0 else project_text
+        branch_name = self._selected_branch()
 
-        branch_name = self.branch_combo.currentData()
-        if not branch_name:
-            branch_name = self.branch_combo.currentText().replace("★ ", "").replace(" (默认)", "").strip()
-
-        author_filter = self.author_combo.currentData() if self.author_combo.currentIndex() >= 0 else ""
+        author_filter = self.author_combo.currentText().strip()
         keyword = self.keyword_input.text().strip()
         since_date = self.start_date.date().toString("yyyy-MM-dd")
         until_date = self.end_date.date().toString("yyyy-MM-dd")
@@ -842,7 +853,7 @@ class GitLabLogPage(BasePage):
             self.show_warning("请先连接服务器")
             return None
 
-        if not project_path:
+        if not project_path or project_path != self.current_project:
             self.show_warning("请选择项目")
             return None
 
@@ -905,7 +916,8 @@ class GitLabLogPage(BasePage):
         self.authors_cache[key] = list(authors)
         self.authors_cache.move_to_end(key)
         while len(self.authors_cache) > limit:
-            self.authors_cache.popitem(last=False)
+            evicted, _ = self.authors_cache.popitem(last=False)
+            self.complete_author_lists.discard(evicted)
 
     def _get_base_commit_key(self, project_path, branch_name, since_date, until_date):
         """基础提交缓存键"""
@@ -971,7 +983,10 @@ class GitLabLogPage(BasePage):
 
     def _collect_commits(self, project_path, branch_name, since_date, until_date, author_filter="", keyword=""):
         """获取并筛选提交记录"""
+        api = self.api
         commits = self._get_base_commits(project_path, branch_name, since_date, until_date)
+        authors = {c["author_name"] for c in commits if c.get("author_name")}
+        self.authors_found.emit(api, project_path, branch_name, authors)
         if not commits:
             return []
 
@@ -1246,6 +1261,7 @@ class GitLabLogPage(BasePage):
     
     def on_page_show(self):
         """页面显示时"""
+        self.tabs.setCurrentWidget(self.version_page)
         self.show_info("GIT日志页面")
     
     def load_config(self):
@@ -1352,14 +1368,18 @@ class GitLabLogPage(BasePage):
     
     def cleanup(self):
         """清理资源"""
+        self._cancel_author_request()
         self.thread_mgr.stop_all()
 
     def fast_cleanup(self):
         """更新重启时快速结束后台线程。"""
+        self._cancel_author_request()
         self.thread_mgr.stop_all(wait_ms=300, force=True)
 
     def refresh_theme(self):
-        """主题切换时刷新 ComboBox lineEdit 样式"""
+        """刷新页签和查询控件的主题样式。"""
+        self.tabs.setStyleSheet(StyleManager.get_TAB_WIDGET())
+        self.version_page.refresh_theme()
         inactive = StyleManager.get_COMBO_LINE_EDIT_INACTIVE()
         active = StyleManager.get_COMBO_LINE_EDIT_ACTIVE()
         if hasattr(self, 'project_combo') and self.project_combo.lineEdit():

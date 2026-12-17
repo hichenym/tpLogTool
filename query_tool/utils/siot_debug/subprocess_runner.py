@@ -586,12 +586,11 @@ def main():
         if action == "lookup_connect":
             from .service import resolve_device_credentials
 
-            _emit("status", message="正在查询设备密码...")
             credentials, context = resolve_device_credentials(**first_payload["lookup"])
             if context.get("is_siot") is not None:
                 device_type = "SIOT" if context["is_siot"] else "非SIOT"
                 _emit("status", message=f"查询到{device_type}设备")
-            _emit("lookup_done", message="已获取设备密码，正在连接设备...")
+            _emit("lookup_done")
         else:
             device = first_payload.get("device") or {}
             credentials = DeviceCredentials(

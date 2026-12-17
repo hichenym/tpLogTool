@@ -498,6 +498,10 @@ def parse_firmware_data(html_content):
                 download_link = file_url_td.find('a')
                 if download_link:
                     firmware_info['download_url'] = download_link.get('href', '')
+
+            md5_td = row.find('td', class_='column-file_md5')
+            if md5_td:
+                firmware_info['file_md5'] = md5_td.get_text(strip=True)
             
             # 提取开始时间 (column-start_time)
             start_time_td = row.find('td', class_='column-start_time')
@@ -802,6 +806,19 @@ def get_firmware_detail(firmware_id):
         
     except Exception as e:
         return None
+
+
+def resolve_firmware_upgrade_md5(firmware_id, file_md5=""):
+    """优先取已有 MD5，列表没有该字段时从选中固件的详情读取。"""
+    file_md5 = str(file_md5 or "").strip()
+    if file_md5 or not firmware_id:
+        return file_md5
+    try:
+        detail = get_firmware_detail(firmware_id) or {}
+    except Exception as exc:
+        logger.warning(f"读取固件 {firmware_id} 的 MD5 失败：{exc}")
+        return ""
+    return str(detail.get("file_md5") or "").strip()
 
 
 def update_firmware(firmware_id, data):

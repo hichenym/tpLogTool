@@ -160,6 +160,32 @@ class GitLabAPI:
         
         return branches
     
+    def get_branch_authors(self, project_path, branch, cancelled, on_names):
+        """按分支分页读取提交作者，包括合并提交，逐页提供新发现的姓名。"""
+        encoded = urllib.parse.quote(project_path, safe='')
+        endpoint = f'/projects/{encoded}/repository/commits'
+        names = set()
+        page = 1
+        while not cancelled.is_set():
+            entries = self.api_get(endpoint, {'ref_name': branch, 'per_page': 100, 'page': page})
+            if cancelled.is_set():
+                return
+            new_names = {entry['author_name'] for entry in entries if entry.get('author_name')} - names
+            if new_names:
+                names.update(new_names)
+                on_names(new_names)
+            if len(entries) < 100:
+                return
+            page += 1
+
+    def get_commit_at(self, project_path, branch, cutoff):
+        """查询指定分支截至构建时刻的最近提交。"""
+        encoded = urllib.parse.quote(project_path, safe='')
+        commits = self.api_get(f'/projects/{encoded}/repository/commits', {
+            'ref_name': branch, 'until': cutoff.isoformat(), 'per_page': 1
+        })
+        return commits[0] if commits else None
+
     def get_commits(self, project_path, since_date, until_date=None, branch=None, max_pages=50):
         """
         获取项目的提交记录，限制最大页数

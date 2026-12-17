@@ -186,6 +186,7 @@ def build_nuitka(debug=False, fast=False):
 
         # === 包含项目资源文件 ===
         f"--include-data-dir={os.path.join('resources', 'icons')}=resources/icons",
+        f"--include-data-dir={os.path.join('resources', 'protocols')}=resources/protocols",
     ]
 
     if fast:

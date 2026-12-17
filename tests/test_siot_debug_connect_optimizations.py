@@ -253,8 +253,10 @@ class SiotDebugConnectOptimizationTests(unittest.TestCase):
         device_session.connect(device, messages.append)
         device_session._prepare_device_via_siot_helper.assert_called_once()
         device_session._connect_peer.assert_called_once()
-        self.assertTrue(any("休眠" in message for message in messages))
-        self.assertFalse(any("已在线" in message for message in messages))
+        self.assertEqual(
+            ["检查设备状态...", "唤醒休眠设备...", "正在连接设备..."],
+            messages,
+        )
 
     def test_authentication_does_not_hide_a_signaling_unreachable_reply(self):
         with mock.patch.object(session, "SdkLibraries"):
@@ -500,7 +502,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, "tests")
-from test_siot_debug_connect_optimizations import subprocess_runner
+from test_siot_debug_connect_optimizations import service, subprocess_runner
 
 loss = threading.Event()
 session = SimpleNamespace(connection_lost=loss, close=lambda: print("session-closed", flush=True))
@@ -511,9 +513,12 @@ def emit_and_disconnect(event, **payload):
     if event == "connected":
         threading.Timer(0.05, loss.set).start()
 
-with patch.object(subprocess_runner, "_connect_with_protocol_fallback", return_value=(session, "p2p", "")):
-    with patch.object(subprocess_runner, "_emit", side_effect=emit_and_disconnect):
-        raise SystemExit(subprocess_runner.main())
+with (
+    patch.object(service, "resolve_device_credentials", return_value=(None, {"is_siot": True})),
+    patch.object(subprocess_runner, "_connect_with_protocol_fallback", return_value=(session, "tpsrtc", "")),
+    patch.object(subprocess_runner, "_emit", side_effect=emit_and_disconnect),
+):
+    raise SystemExit(subprocess_runner.main())
 """
         with subprocess.Popen(
             [sys.executable, "-X", "utf8", "-c", child_code],
@@ -523,7 +528,7 @@ with patch.object(subprocess_runner, "_connect_with_protocol_fallback", return_v
             stderr=subprocess.STDOUT,
         ) as process:
             try:
-                process.stdin.write(b'{"action":"connect"}\n')
+                process.stdin.write(b'{"action":"lookup_connect","lookup":{}}\n')
                 process.stdin.flush()
                 self.assertEqual(0, process.wait(timeout=5))
                 lines = process.stdout.read().decode("utf-8").splitlines()
@@ -532,7 +537,9 @@ with patch.object(subprocess_runner, "_connect_with_protocol_fallback", return_v
                     process.kill()
         self.assertEqual("session-closed", lines[-1])
         events = [json.loads(line) for line in lines[:-1]]
-        self.assertEqual(["connected", "disconnected"], [event["event"] for event in events])
+        self.assertEqual(["status", "lookup_done", "connected", "disconnected"], [event["event"] for event in events])
+        self.assertEqual("查询到SIOT设备", events[0]["message"])
+        self.assertNotIn("message", events[1])
         self.assertEqual("连接已断开，请重新登录", events[-1]["message"])
 
 

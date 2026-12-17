@@ -2,6 +2,7 @@ import os
 import sys
 import textwrap
 import unittest
+from types import MethodType
 from unittest import mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -12,7 +13,8 @@ from PyQt5.QtWidgets import QApplication
 
 from query_tool.pages.device_status_page import DeviceStatusPage
 from query_tool.utils.config import config_manager
-from query_tool.utils.workers import PhoneQueryThread
+from query_tool.utils.device_query import DeviceQuery
+from query_tool.utils.workers import PhoneQueryThread, PhoneQueryWorker, QueryWorker
 
 
 class DeviceQueryResultDeliveryTests(unittest.TestCase):
@@ -38,14 +40,16 @@ class DeviceQueryResultDeliveryTests(unittest.TestCase):
     @staticmethod
     def results(env):
         return [
-            {'env': env, 'device_name': '设备一', 'model': 'Demo', 'sn': 'SN-1', 'id': '101', 'password': 'example', 'node': 'node', 'version': 'Demo-1.0', 'online': 1, 'is_siot': True, 'last_heartbeat': '2026-11-16 12:00:00'},
-            {'env': env, 'device_name': '设备二', 'model': 'Demo', 'sn': 'SN-2', 'id': '102', 'password': 'example', 'node': 'node', 'version': 'Demo-1.0', 'online': 0, 'is_siot': True, 'last_heartbeat': '2026-11-16 11:00:00'},
+            {'env': env, 'device_name': '设备一', 'model': 'Demo', 'sn': 'SN-1', 'id': '101', 'password': 'example', 'node': 'node-1', 'version': 'Demo-1.0', 'online': 1, 'is_siot': True, 'last_heartbeat': '2026-11-16 12:00:00'},
+            {'env': env, 'device_name': '设备二', 'model': 'Demo', 'sn': 'SN-2', 'id': '102', 'password': 'example', 'node': 'node-2', 'version': 'Demo-1.0', 'online': 0, 'is_siot': True, 'last_heartbeat': '2026-11-16 11:00:00'},
         ]
 
     def assert_delivered(self):
         self.assertEqual(2, self.page.result_table.rowCount())
         self.assertEqual('SN-1', self.page.result_table.item(0, 3).text())
         self.assertEqual('SN-2', self.page.result_table.item(1, 3).text())
+        self.assertEqual('node-1', self.page.result_table.item(0, 6).text())
+        self.assertEqual('node-2', self.page.result_table.item(1, 6).text())
         self.assertEqual(2, self.page.total_count)
         self.assertTrue(self.page.phone_query_btn.isEnabled())
         self.assertEqual('账号查询', self.page.phone_query_btn.text())
@@ -77,6 +81,60 @@ class DeviceQueryResultDeliveryTests(unittest.TestCase):
         self.page.on_query_init_success()
         self.page.on_single_result(0, self.results('pro')[0])
         self.assertEqual('SN-1', self.page.result_table.item(0, 3).text())
+        self.assertEqual('node-1', self.page.result_table.item(0, 6).text())
+
+    def test_filtered_row_displays_access_node_and_adjacent_columns(self):
+        self.page.on_phone_query_success(self.results('pro'), ['Demo'])
+        self.page.sn_filter_input.setText('SN-2')
+
+        table = self.page.result_table
+        self.assertEqual(1, table.rowCount())
+        self.assertEqual(10, table.columnCount())
+        self.assertEqual('SN-2', table.item(0, 3).text())
+        self.assertEqual(
+            ['接入节点', '版本号', '在线状态', '最后心跳'],
+            [table.horizontalHeaderItem(column).text() for column in range(6, 10)],
+        )
+        self.assertEqual(
+            ['node-2', 'Demo-1.0', '离线', '2026-11-16 11:00:00'],
+            [table.item(0, column).text() for column in range(6, 10)],
+        )
+
+    def test_p2p_node_reaches_table_through_device_and_account_queries(self):
+        api = mock.Mock(spec=DeviceQuery, init_error=None)
+        api.get_device_status_snapshot = MethodType(DeviceQuery.get_device_status_snapshot, api)
+        api.is_siot_platform_device.return_value = False
+        api.get_device_running_status.return_value = {
+            'p2PServerDomain': 'p2p.example.com',
+            'p2PServerIP': '192.0.2.1',
+            'p2PServerPort': 10088,
+        }
+        api.get_non_siot_online_status.return_value = 1
+        api.get_device_info.return_value = {'data': {'records': [{'devId': '101', 'devSN': 'SN-1'}]}}
+        api.get_device_version.return_value = 'Demo-1.0'
+        api.get_device_header.return_value = {'code': 20001}
+        api.get_device_name.return_value = 'Demo'
+        api.get_cloud_password.return_value = 'sample'
+        api.get_user_by_account.return_value = {'data': {'records': [{'id': 'user-id'}]}}
+        api.get_user_bind_devices.return_value = {'data': [{'deviceSn': 'SN-1', 'deviceName': 'Demo'}]}
+
+        self.page.total_count = 1
+        self.page.on_query_init_success()
+        device_worker = QueryWorker(['SN-1'], [], 'pro', 'user', 'password')
+        device_worker.query = api
+        row, result = device_worker.query_single_device(0, 'sn', 'SN-1')
+        self.page.on_single_result(row, result)
+        table = self.page.result_table
+        self.assertEqual('p2p.example.com:10088', table.item(0, 6).text())
+
+        account_worker = PhoneQueryWorker('account', 'pro', 'user', 'password')
+        account_worker.success.connect(self.page.on_phone_query_success)
+        self.page.result_table.setRowCount(0)
+        with mock.patch('query_tool.utils.workers.DeviceQuery', return_value=api):
+            account_worker.run()
+        self.page.sn_filter_input.setText('SN-1')
+        self.assertEqual('p2p.example.com:10088', table.item(0, 6).text())
+        api.get_access_node.assert_not_called()
 
     def test_results_from_other_platform_are_ignored(self):
         config_manager.set_active_environment('test')

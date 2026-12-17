@@ -265,6 +265,7 @@ class BatteryCollectDialog(AdaptiveDialog):
         if self.device_query and not self.device_query.init_error:
             token = self.device_query.token
             host = self.device_query.host
+            device_query = self.device_query
         else:
             from query_tool.utils.config import get_account_config
             from query_tool.utils.device_query import DeviceQuery
@@ -282,6 +283,7 @@ class BatteryCollectDialog(AdaptiveDialog):
                 return
             token = dq.token
             host = dq.host
+            device_query = dq
 
         self._emit_log(f"开始查询 {self.sn} 电池电量...")
 
@@ -289,7 +291,7 @@ class BatteryCollectDialog(AdaptiveDialog):
             self.sn, self.dev_id, 'battery',
             start_time.toString("yyyy-MM-dd HH:mm:ss"),
             end_time.toString("yyyy-MM-dd HH:mm:ss"),
-            token, host
+            token, host, device_query=device_query
         )
         self.query_thread.finished.connect(self.on_query_finished)
         self.query_thread.log_message.connect(self._emit_log)

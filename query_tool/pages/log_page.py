@@ -537,9 +537,10 @@ class BatchLogFetchThread(QThread):
         while time.monotonic() < deadline:
             event = self._get_next_event(event_queue, max(0.1, deadline - time.monotonic()))
             event_name = event.get("event")
-            if event_name in ("status", "lookup_done"):
-                if event_name == "lookup_done":
-                    deadline = time.monotonic() + 120.0
+            if event_name == "lookup_done":
+                deadline = time.monotonic() + 120.0
+                continue
+            if event_name == "status":
                 last_status = str(event.get("message") or "")
                 if "唤醒" in last_status:
                     saw_wakeup = True

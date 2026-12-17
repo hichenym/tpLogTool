@@ -1125,7 +1125,6 @@ class DebugPage(BasePage):
     COMMAND_TYPES = [("syscmd", "syscmd")]
     SUPPRESSED_CONNECT_MESSAGES = {
         "正在查询设备密码...",
-        "正在连接设备...",
     }
     SUPPRESSED_CONNECT_PREFIXES = (
         "已识别为非SIOT设备，使用P2P协议连接",
@@ -2208,6 +2207,8 @@ class DebugPage(BasePage):
             detail = detail.replace(f"设备：{sn}不在线", "设备不在线")
             detail = detail.replace(f"设备:{sn}不在线", "设备不在线")
             detail = detail.replace(f"设备 {sn} 不在线", "设备不在线")
+            if detail == f"未找到设备：{sn}":
+                detail = "未找到设备"
         if detail == "设备不在线":
             detail = "设备离线"
         if detail:
@@ -2492,7 +2493,7 @@ class DebugPage(BasePage):
             return True
         if message.startswith("开始连接设备:"):
             return True
-        if message.startswith("已获取设备密码，目标设备:"):
+        if message.startswith("已获取设备密码"):
             return True
         if message.startswith("设备：") and message.endswith("不在线"):
             return True

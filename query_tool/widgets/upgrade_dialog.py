@@ -12,9 +12,10 @@ from .adaptive_dialog import AdaptiveDialog
 from .custom_widgets import set_dark_title_bar
 from query_tool.utils.theme_manager import t
 from query_tool.utils import StyleManager
+from query_tool.utils.firmware_api import resolve_firmware_upgrade_md5
 from query_tool.utils.logger import logger
 from query_tool.utils.thread_manager import ThreadManager
-from query_tool.utils.upgrade_service import prepare_and_send_upgrade
+from query_tool.utils.upgrade_service import dispatch_firmware_upgrade
 from datetime import datetime
 
 
@@ -124,23 +125,26 @@ class UpgradeThread(QThread):
     """升级命令发送线程"""
     finished_signal = pyqtSignal(bool, str)  # success, message
     
-    def __init__(self, sn, dev_id, device_identify, file_url, device_query):
+    def __init__(self, sn, dev_id, device_identify, file_url, device_query, *, firmware_id=None, firmware_md5=""):
         super().__init__()
         self.sn = sn
         self.dev_id = dev_id
         self.device_identify = device_identify
         self.file_url = file_url
         self.device_query = device_query
+        self.firmware_id = firmware_id
+        self.firmware_md5 = firmware_md5
     
     def run(self):
         try:
-            status, message = prepare_and_send_upgrade(
+            status, message = dispatch_firmware_upgrade(
                 self.sn,
                 self.dev_id,
                 self.device_identify,
                 self.file_url,
                 device_query=self.device_query,
                 max_wake_times=3,
+                firmware_md5=resolve_firmware_upgrade_md5(self.firmware_id, self.firmware_md5),
             )
             self.finished_signal.emit(status == "success", message)
         except Exception as e:
@@ -720,6 +724,8 @@ class UpgradeDialog(AdaptiveDialog):
             device_identify,
             file_url,
             self.device_query,
+            firmware_id=self.selected_firmware.get('id'),
+            firmware_md5=self.selected_firmware.get('file_md5', ''),
         )
 
         if self.parent_window:

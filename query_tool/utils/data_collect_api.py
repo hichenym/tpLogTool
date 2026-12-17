@@ -8,6 +8,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 from datetime import datetime, timezone
 from query_tool.utils.logger import logger
+from query_tool.utils.device_query import _resolve_auth_context
+from query_tool.utils import telemetry_service
+from query_tool.utils.thing_model_api import resolve_thing_model_support
 
 
 # 数据采集类型配置（便于扩展）
@@ -50,6 +53,44 @@ def _to_utc_timestamp(time_str):
 
 class DataCollectAPI:
     """数据采集API封装"""
+
+    @staticmethod
+    def query_device_history(sn, dev_id, collect_type, start_time, end_time, auth_context, host):
+        """按设备物模型能力选择历史数据接口，返回与旧采集页面一致的数据结构。"""
+        if collect_type != 'battery':
+            return {'success': False, 'data': [], 'message': f'不支持的采集类型: {collect_type}'}
+
+        token, resolved_host, _ = _resolve_auth_context(auth_context, host)
+        if not token:
+            return {'success': False, 'data': [], 'message': '缺少访问令牌'}
+
+        try:
+            resolved_id, supports_model = resolve_thing_model_support(
+                sn, dev_id, auth_context, resolved_host,
+            )
+        except Exception as exc:
+            status_code = getattr(getattr(exc, 'response', None), 'status_code', None)
+            if status_code == 401:
+                return {'success': False, 'data': [], 'message': 'token_expired'}
+            logger.warning(f'设备 {sn} 物模型能力检测失败: {exc}')
+            return {'success': False, 'data': [], 'message': f'无法判定设备物模型能力: {exc}'}
+
+        # 能力查询期间 DeviceQuery 可能已经刷新令牌，后续数据请求使用最新值。
+        token, resolved_host, _ = _resolve_auth_context(auth_context, host)
+        if not token:
+            return {'success': False, 'data': [], 'message': '缺少访问令牌'}
+
+        if supports_model:
+            try:
+                return telemetry_service.query_battery_telemetry(
+                    sn, start_time, end_time, token=token, host=resolved_host,
+                )
+            except Exception as exc:
+                logger.error(f'查询设备 {sn} 的遥测电量异常: {exc}')
+                return {'success': False, 'data': [], 'message': f'遥测查询异常: {exc}'}
+        return DataCollectAPI.query_battery_history(
+            sn, resolved_id, start_time, end_time, token, resolved_host,
+        )
 
     @staticmethod
     def query_battery_history(sn, dev_id, start_time, end_time, token, host):
@@ -134,14 +175,12 @@ class DataCollectAPI:
             return {'success': False, 'data': [], 'message': f'查询异常: {str(e)}'}
 
     @staticmethod
-    def query_data_history(sn, dev_id, collect_type, start_time, end_time, token, host):
+    def query_data_history(sn, dev_id, collect_type, start_time, end_time, token, host, device_query=None):
         """通用历史数据查询接口"""
-        if collect_type == 'battery':
-            return DataCollectAPI.query_battery_history(
-                sn, dev_id, start_time, end_time, token, host
-            )
-        else:
-            return {'success': False, 'data': [], 'message': f'不支持的采集类型: {collect_type}'}
+        return DataCollectAPI.query_device_history(
+            sn, dev_id, collect_type, start_time, end_time,
+            device_query if device_query is not None else token, host,
+        )
 
 
 class DataCollectThread(QThread):
@@ -149,7 +188,7 @@ class DataCollectThread(QThread):
     finished = pyqtSignal(bool, list, str)  # 成功标志, 数据列表, 消息
     log_message = pyqtSignal(str)           # 日志消息
 
-    def __init__(self, sn, dev_id, collect_type, start_time, end_time, token, host):
+    def __init__(self, sn, dev_id, collect_type, start_time, end_time, token, host, device_query=None):
         super().__init__()
         self.sn = sn
         self.dev_id = dev_id
@@ -158,6 +197,7 @@ class DataCollectThread(QThread):
         self.end_time = end_time
         self.token = token
         self.host = host
+        self.device_query = device_query
         from .config import get_account_config
         self._account_context = get_account_config('test' if host == 'console-test.seetong.com' else 'pro')
 
@@ -167,7 +207,7 @@ class DataCollectThread(QThread):
             result = DataCollectAPI.query_data_history(
                 self.sn, self.dev_id, self.collect_type,
                 self.start_time, self.end_time,
-                self.token, self.host
+                self.token, self.host, device_query=self.device_query
             )
 
             # Token 过期，尝试刷新后重试一次
@@ -176,10 +216,12 @@ class DataCollectThread(QThread):
                 new_token = self._refresh_token()
                 if new_token:
                     self.token = new_token
+                    if self.device_query is not None and not getattr(self.device_query, 'init_error', None):
+                        self.device_query.token = new_token
                     result = DataCollectAPI.query_data_history(
                         self.sn, self.dev_id, self.collect_type,
                         self.start_time, self.end_time,
-                        self.token, self.host
+                        self.token, self.host, device_query=self.device_query
                     )
                 else:
                     result = {'success': False, 'data': [], 'message': 'Token刷新失败，请重新打开查询窗口'}
@@ -218,13 +260,14 @@ class BatchDataCollectWorker:
     """批量数据查询Worker"""
 
     def __init__(self, devices, collect_type, start_time, end_time,
-                 token, host, max_workers=30):
+                 token, host, max_workers=30, device_query=None):
         self.devices = devices
         self.collect_type = collect_type
         self.start_time = start_time
         self.end_time = end_time
         self.token = token
         self.host = host
+        self.device_query = device_query
         from .config import get_account_config
         self._account_context = get_account_config('test' if host == 'console-test.seetong.com' else 'pro')
         self.max_workers = max_workers
@@ -271,7 +314,7 @@ class BatchDataCollectWorker:
             result = DataCollectAPI.query_data_history(
                 sn, dev_id, self.collect_type,
                 self.start_time, self.end_time,
-                self.token, self.host
+                self.token, self.host, device_query=self.device_query
             )
 
             # Token 过期，刷新后重试一次
@@ -281,10 +324,12 @@ class BatchDataCollectWorker:
                 new_token = self._refresh_token()
                 if new_token:
                     self.token = new_token
+                    if self.device_query is not None and not getattr(self.device_query, 'init_error', None):
+                        self.device_query.token = new_token
                     result = DataCollectAPI.query_data_history(
                         sn, dev_id, self.collect_type,
                         self.start_time, self.end_time,
-                        self.token, self.host
+                        self.token, self.host, device_query=self.device_query
                     )
                 else:
                     result = {'success': False, 'data': [], 'message': 'Token刷新失败'}
@@ -364,11 +409,11 @@ class BatchDataCollectThread(QThread):
     log_message = pyqtSignal(str)                # 日志消息
 
     def __init__(self, devices, collect_type, start_time, end_time,
-                 token, host, max_workers=30):
+                 token, host, max_workers=30, device_query=None):
         super().__init__()
         self.worker = BatchDataCollectWorker(
             devices, collect_type, start_time, end_time,
-            token, host, max_workers
+            token, host, max_workers, device_query
         )
         self.worker.progress_callback = self.emit_progress
         self.worker.finished_callback = self.emit_finished

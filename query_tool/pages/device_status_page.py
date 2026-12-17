@@ -7,10 +7,10 @@ from datetime import datetime
 from PyQt5.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QHeaderView, QCheckBox, QSplitter, QFrame,
-    QFileDialog, QMessageBox, QWidget, QComboBox, QSizePolicy
+    QFileDialog, QMessageBox, QWidget, QComboBox, QSizePolicy, QStyledItemDelegate, QStyleOptionViewItem, QStyle
 )
 from PyQt5.QtCore import Qt, QSize, QTimer
-from PyQt5.QtGui import QIcon, QColor
+from PyQt5.QtGui import QIcon, QColor, QPalette, QBrush
 
 from .base_page import BasePage
 from .page_registry import register_page
@@ -22,6 +22,56 @@ from query_tool.utils.theme_manager import t, theme_manager
 from query_tool.utils.runtime_credential_cache import get_shared_device_query
 from query_tool.utils.workers import WakeThread
 from query_tool.widgets import PlainTextEdit, ClickableLineEdit, show_question_box, prompt_configure_account
+
+
+ACCESS_NODE_COLUMN = 6
+VERSION_COLUMN = 7
+ONLINE_STATUS_COLUMN = 8
+LAST_HEARTBEAT_COLUMN = 9
+
+
+class DeviceStatusDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        status, separator, _ = (index.data() or '').partition(' (')
+        if not separator:
+            return super().paint(painter, option, index)
+
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        style = opt.widget.style()
+        rect = style.subElementRect(QStyle.SE_ItemViewItemText, opt, opt.widget)
+        margin = style.pixelMetric(QStyle.PM_FocusFrameHMargin, opt, opt.widget) + 1
+        rect.adjust(margin, 0, -margin, 0)
+        text = opt.fontMetrics.elidedText(opt.text, opt.textElideMode, max(0, rect.width()))
+        opt.text = ''
+        style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+
+        prefix = text[:min(len(status), len(text))]
+        painter.save()
+        painter.setClipRect(rect, Qt.IntersectClip)
+        painter.setFont(opt.font)
+        painter.setPen(QBrush(index.data(Qt.ForegroundRole)).color())
+        painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, prefix)
+        rect.setLeft(rect.left() + opt.fontMetrics.horizontalAdvance(prefix))
+        role = QPalette.HighlightedText if opt.state & QStyle.State_Selected else QPalette.Text
+        battery = index.data(Qt.UserRole)
+        default_color = option.palette.color(role)
+        suffix = text[len(prefix):]
+        painter.setPen(default_color)
+        if battery is not None and battery <= 15:
+            # Draw only the numeric percentage in red, including when the cell is elided.
+            start = suffix.find('(') + 1
+            end = start
+            while end < len(suffix) and suffix[end] in '0123456789.%':
+                end += 1
+            for part, color in ((suffix[:start], default_color), (suffix[start:end], Qt.red),
+                                (suffix[end:], default_color)):
+                painter.setPen(color)
+                painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, part)
+                rect.setLeft(rect.left() + opt.fontMetrics.horizontalAdvance(part))
+        else:
+            painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, suffix)
+        painter.restore()
 
 
 class NoWheelComboBox(QComboBox):
@@ -486,10 +536,10 @@ class DeviceStatusPage(BasePage):
 
         # ===== 结果表格 =====
         self.result_table = QTableWidget()
-        self.result_table.setColumnCount(9)
-        self.result_table.setHorizontalHeaderLabels(
-            ["选择", "设备名称", "型号", "SN", "ID", "密码", "版本号", "在线状态", "最后心跳"]
-        )
+        headers = ["选择", "设备名称", "型号", "SN", "ID", "密码", "接入节点", "版本号", "在线状态", "最后心跳"]
+        self.result_table.setColumnCount(len(headers))
+        self.result_table.setItemDelegateForColumn(ONLINE_STATUS_COLUMN, DeviceStatusDelegate(self.result_table))
+        self.result_table.setHorizontalHeaderLabels(headers)
         self.result_table.setFocusPolicy(Qt.StrongFocus)
         self.result_table.setSelectionMode(QTableWidget.SingleSelection)
         self.result_table.setSelectionBehavior(QTableWidget.SelectRows)  # 改为选择整行
@@ -506,25 +556,20 @@ class DeviceStatusPage(BasePage):
         header = self.result_table.horizontalHeader()
         header.setMinimumSectionSize(50)
         header.setSectionResizeMode(0, QHeaderView.Fixed)
-        for col in range(1, 9):
+        for col in range(1, self.result_table.columnCount()):
             header.setSectionResizeMode(col, QHeaderView.Interactive)
         
         # 设置初始列宽（根据内容调整）
-        self.result_table.setColumnWidth(0, 50)   # 选择
-        self.result_table.setColumnWidth(1, 100)  # 设备名称
-        self.result_table.setColumnWidth(2, 80)   # 型号
-        self.result_table.setColumnWidth(3, 140)  # SN
-        self.result_table.setColumnWidth(4, 100)  # ID
-        self.result_table.setColumnWidth(5, 80)   # 密码
-        self.result_table.setColumnWidth(6, 100)  # 版本号
-        self.result_table.setColumnWidth(7, 80)   # 在线状态
-        self.result_table.setColumnWidth(8, 150)  # 最后心跳
-        
-        # 初始化列宽比例
+        self.result_table.setColumnWidth(0, 50)  # 选择
         self.column_width_ratios = {
             1: 100, 2: 80, 3: 140, 4: 100, 5: 80,
-            6: 100, 7: 80, 8: 150
+            ACCESS_NODE_COLUMN: 165,
+            VERSION_COLUMN: 100,
+            ONLINE_STATUS_COLUMN: 106,
+            LAST_HEARTBEAT_COLUMN: 150,
         }
+        for column, width in self.column_width_ratios.items():
+            self.result_table.setColumnWidth(column, width)
         
         # 连接列宽变化事件
         header.sectionResized.connect(self.on_column_resized)
@@ -589,9 +634,13 @@ class DeviceStatusPage(BasePage):
         
         return group
 
-    def create_status_item(self, text, color):
+    def create_status_item(self, text, color, device=None):
         """创建状态项，颜色不受选中状态影响"""
         item = QTableWidgetItem(text)
+        battery = (device or {}).get('battery')
+        if text in ("在线", "离线") and type(battery) in (int, float):
+            item.setText(f"{text} ({battery}%)")
+            item.setData(Qt.UserRole, battery)
         # 使用 setData 设置前景色，这样选中时颜色不会改变
         item.setData(Qt.ForegroundRole, QColor(color) if isinstance(color, str) else color)
         return item
@@ -682,7 +731,8 @@ class DeviceStatusPage(BasePage):
             return
         
         # 计算当前内容列的总宽度
-        current_total = sum(self.result_table.columnWidth(col) for col in range(1, 9))
+        columns = range(1, self.result_table.columnCount())
+        current_total = sum(self.result_table.columnWidth(col) for col in columns)
         
         # 如果总宽度不等于可用宽度，调整其他列
         if current_total != available_width:
@@ -690,7 +740,7 @@ class DeviceStatusPage(BasePage):
             diff = available_width - current_total
             
             # 从其他列均匀调整
-            other_cols = [col for col in range(1, 9) if col != logicalIndex]
+            other_cols = [col for col in columns if col != logicalIndex]
             if other_cols:
                 adjustment_per_col = diff / len(other_cols)
                 for col in other_cols:
@@ -714,7 +764,8 @@ class DeviceStatusPage(BasePage):
             return
         
         # 计算当前内容列的总宽度
-        current_total = sum(self.result_table.columnWidth(col) for col in range(1, 9))
+        columns = range(1, self.result_table.columnCount())
+        current_total = sum(self.result_table.columnWidth(col) for col in columns)
         
         # 如果当前总宽度不等于可用宽度，需要调整
         if current_total != available_width:
@@ -723,7 +774,7 @@ class DeviceStatusPage(BasePage):
                 scale_factor = available_width / current_total
                 
                 # 按比例调整每列宽度
-                for col in range(1, 9):
+                for col in columns:
                     current_width = self.result_table.columnWidth(col)
                     new_width = max(50, int(current_width * scale_factor))
                     self.result_table.setColumnWidth(col, new_width)
@@ -1269,7 +1320,7 @@ class DeviceStatusPage(BasePage):
                 
                 # 占位
                 self.result_table.setItem(row, 1, QTableWidgetItem("查询中..."))
-                for col in range(2, 9):
+                for col in range(2, self.result_table.columnCount()):
                     self.result_table.setItem(row, col, QTableWidgetItem(""))
         
         # 重新启用表格更新
@@ -1297,17 +1348,18 @@ class DeviceStatusPage(BasePage):
         sn = item.get('sn', '')
         dev_id = item.get('id', '')
         password = item.get('password', '')
-        node = item.get('node', '')
+        node = str(item.get('node') or item.get('p2p_node') or '')
         version = item.get('version', '')
         last_heartbeat = item.get('last_heartbeat', '')
         
-        # 列顺序：选择 | 设备名称 | 型号 | SN | ID | 密码 | 版本号 | 在线状态 | 最后心跳
+        # 列顺序：选择 | 设备名称 | 型号 | SN | ID | 密码 | 接入节点 | 版本号 | 在线状态 | 最后心跳
         self.result_table.setItem(row, 1, QTableWidgetItem(device_name))
         self.result_table.setItem(row, 2, QTableWidgetItem(model))
         self.result_table.setItem(row, 3, QTableWidgetItem(sn))
         self.result_table.setItem(row, 4, QTableWidgetItem(dev_id))
         self.result_table.setItem(row, 5, QTableWidgetItem(password))
-        self.result_table.setItem(row, 6, QTableWidgetItem(version))
+        self.result_table.setItem(row, ACCESS_NODE_COLUMN, QTableWidgetItem(node))
+        self.result_table.setItem(row, VERSION_COLUMN, QTableWidgetItem(version))
         
         # 在线状态
         online_status = item.get('online', -1)
@@ -1326,11 +1378,11 @@ class DeviceStatusPage(BasePage):
             status_text = "查询失败"
             status_color = QColor(Qt.darkYellow)
         
-        status_item = self.create_status_item(status_text, status_color)
-        self.result_table.setItem(row, 7, status_item)
+        status_item = self.create_status_item(status_text, status_color, item)
+        self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
         
         # 最后心跳
-        self.result_table.setItem(row, 8, QTableWidgetItem(last_heartbeat))
+        self.result_table.setItem(row, LAST_HEARTBEAT_COLUMN, QTableWidgetItem(last_heartbeat))
     
     def on_query_complete(self):
         """查询完成"""
@@ -1492,7 +1544,7 @@ class DeviceStatusPage(BasePage):
         
         # 在在线状态列显示"唤醒中..."
         status_item = self.create_status_item("唤醒中...", t('status_pending'))
-        self.result_table.setItem(row, 7, status_item)
+        self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
         
         # 显示开始唤醒的提示
         self.show_progress(f"正在唤醒 {sn}...")
@@ -1505,7 +1557,7 @@ class DeviceStatusPage(BasePage):
             if query.init_error:
                 # 恢复状态显示
                 status_item = self.create_status_item("查询失败", QColor(Qt.darkYellow))
-                self.result_table.setItem(row, 8, status_item)
+                self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
                 self.show_error(query.init_error)
                 return
             
@@ -1519,7 +1571,7 @@ class DeviceStatusPage(BasePage):
         except Exception as e:
             # 恢复状态显示
             status_item = self.create_status_item("唤醒失败", QColor(Qt.red))
-            self.result_table.setItem(row, 8, status_item)
+            self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
             self.show_error(f"唤醒失败: {str(e)}")
     
     def on_single_wake_done(self, row, sn, success):
@@ -1536,20 +1588,20 @@ class DeviceStatusPage(BasePage):
                     status_text = "在线" if is_online else "离线"
                     status_color = QColor(Qt.green) if is_online else QColor(Qt.red)
                     
-                    status_item = self.create_status_item(status_text, status_color)
-                    self.result_table.setItem(row, 7, status_item)
+                    status_item = self.create_status_item(status_text, status_color, self._get_row_query_item(row))
+                    self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
                 else:
                     # 查询失败，显示未知状态
                     status_item = self.create_status_item("未知", QColor(Qt.gray))
-                    self.result_table.setItem(row, 7, status_item)
+                    self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
             except Exception as e:
                 # 查询失败，显示未知状态
                 status_item = self.create_status_item("未知", QColor(Qt.gray))
-                self.result_table.setItem(row, 7, status_item)
+                self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
         else:
             # 唤醒失败，显示离线
-            status_item = self.create_status_item("离线", QColor(Qt.red))
-            self.result_table.setItem(row, 7, status_item)
+            status_item = self.create_status_item("离线", QColor(Qt.red), self._get_row_query_item(row))
+            self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
         
         # 唤醒完成后，重新统计在线离线数量并显示
         self.update_device_status_summary()
@@ -1592,7 +1644,7 @@ class DeviceStatusPage(BasePage):
         # 在在线状态列显示"唤醒中..."
         for row in selected_rows:
             status_item = self.create_status_item("唤醒中...", t('status_pending'))
-            self.result_table.setItem(row, 7, status_item)
+            self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
         
         # 启动唤醒线程
         try:
@@ -1612,7 +1664,7 @@ class DeviceStatusPage(BasePage):
                 # 恢复状态显示
                 for row in selected_rows:
                     status_item = self.create_status_item("未知", QColor(Qt.gray))
-                    self.result_table.setItem(row, 7, status_item)
+                    self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
                 self.show_error(query.init_error)
                 return
             
@@ -1635,7 +1687,7 @@ class DeviceStatusPage(BasePage):
             # 恢复状态显示
             for row in selected_rows:
                 status_item = self.create_status_item("未知", QColor(Qt.gray))
-                self.result_table.setItem(row, 7, status_item)
+                self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
             self.show_error(f"初始化失败: {str(e)}")
     
     def on_wake_result(self, device_name, success):
@@ -1669,16 +1721,16 @@ class DeviceStatusPage(BasePage):
                     status_text = "在线" if is_online else "离线"
                     status_color = QColor(Qt.green) if is_online else QColor(Qt.red)
                     
-                    status_item = self.create_status_item(status_text, status_color)
-                    self.result_table.setItem(row, 7, status_item)
+                    status_item = self.create_status_item(status_text, status_color, self._get_row_query_item(row))
+                    self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
                 else:
                     # 查询失败，显示未知状态
                     status_item = self.create_status_item("未知", QColor(Qt.gray))
-                    self.result_table.setItem(row, 7, status_item)
+                    self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
             except Exception as e:
                 # 查询失败，显示未知状态
                 status_item = self.create_status_item("未知", QColor(Qt.gray))
-                self.result_table.setItem(row, 7, status_item)
+                self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
     
     def on_wake_complete(self, selected_rows):
         """唤醒完成"""
@@ -1783,8 +1835,8 @@ class DeviceStatusPage(BasePage):
                         continue
                     status_text = "在线" if is_online else "离线"
                     status_color = QColor(Qt.green) if is_online else QColor(Qt.red)
-                    status_item = self.create_status_item(status_text, status_color)
-                    self.result_table.setItem(row, 7, status_item)
+                    status_item = self.create_status_item(status_text, status_color, self._get_row_query_item(row))
+                    self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
     
     def on_batch_upgrade(self):
         """批量升级"""
@@ -1939,7 +1991,10 @@ class DeviceStatusPage(BasePage):
             count = TableHelper.export_to_csv(
                 self.result_table,
                 file_path=file_path,
-                columns={1: "设备名称", 2: "型号", 3: "SN", 4: "ID", 5: "密码", 8: "最后心跳"},
+                columns={
+                    1: "设备名称", 2: "型号", 3: "SN", 4: "ID", 5: "密码",
+                    LAST_HEARTBEAT_COLUMN: "最后心跳",
+                },
                 skip_text=["查询中..."]
             )
             
@@ -1984,9 +2039,10 @@ class DeviceStatusPage(BasePage):
                 password = pwd_item.text() if pwd_item else ""
                 if not sn or sn == "查询中...":
                     continue
+                query_item = self._get_row_query_item(row) or {}
                 records.append({
                     "firmware": "",
-                    "gatewayId": "",
+                    "gatewayId": query_item.get("node") or "",
                     "sn": sn,
                     "password": password,
                     "upgradeState": 0
@@ -2011,9 +2067,9 @@ class DeviceStatusPage(BasePage):
         
         # 遍历表格统计在线离线数量
         for row in range(total):
-            status_item = self.result_table.item(row, 7)
+            status_item = self.result_table.item(row, ONLINE_STATUS_COLUMN)
             if status_item:
-                status_text = status_item.text()
+                status_text = status_item.text().partition(" (")[0]
                 if status_text == "在线":
                     online += 1
                 elif status_text == "离线":
@@ -2030,9 +2086,9 @@ class DeviceStatusPage(BasePage):
         
         # 遍历表格统计在线离线数量
         for row in range(total):
-            status_item = self.result_table.item(row, 7)
+            status_item = self.result_table.item(row, ONLINE_STATUS_COLUMN)
             if status_item:
-                status_text = status_item.text()
+                status_text = status_item.text().partition(" (")[0]
                 if status_text == "在线":
                     online += 1
                 elif status_text == "离线":
@@ -2077,17 +2133,18 @@ class DeviceStatusPage(BasePage):
             sn = item.get('sn', '')
             dev_id = item.get('id', '')
             password = item.get('password', '')
-            node = item.get('node', '')
+            node = str(item.get('node') or item.get('p2p_node') or '')
             version = item.get('version', '')
             last_heartbeat = item.get('last_heartbeat', '')
             
-            # 列顺序：选择 | 设备名称 | 型号 | SN | ID | 密码 | 版本号 | 在线状态 | 最后心跳
+            # 列顺序：选择 | 设备名称 | 型号 | SN | ID | 密码 | 接入节点 | 版本号 | 在线状态 | 最后心跳
             self.result_table.setItem(display_row, 1, QTableWidgetItem(device_name))
             self.result_table.setItem(display_row, 2, QTableWidgetItem(model))
             self.result_table.setItem(display_row, 3, QTableWidgetItem(sn))
             self.result_table.setItem(display_row, 4, QTableWidgetItem(dev_id))
             self.result_table.setItem(display_row, 5, QTableWidgetItem(password))
-            self.result_table.setItem(display_row, 6, QTableWidgetItem(version))
+            self.result_table.setItem(display_row, ACCESS_NODE_COLUMN, QTableWidgetItem(node))
+            self.result_table.setItem(display_row, VERSION_COLUMN, QTableWidgetItem(version))
             
             # 在线状态
             online_status = item.get('online', -1)
@@ -2104,11 +2161,11 @@ class DeviceStatusPage(BasePage):
                 status_text = "查询失败"
                 status_color = QColor(Qt.darkYellow)
             
-            status_item = self.create_status_item(status_text, status_color)
-            self.result_table.setItem(display_row, 7, status_item)
+            status_item = self.create_status_item(status_text, status_color, item)
+            self.result_table.setItem(display_row, ONLINE_STATUS_COLUMN, status_item)
             
             # 最后心跳
-            self.result_table.setItem(display_row, 8, QTableWidgetItem(last_heartbeat))
+            self.result_table.setItem(display_row, LAST_HEARTBEAT_COLUMN, QTableWidgetItem(last_heartbeat))
         
         # 重新启用表格更新
         self.result_table.setUpdatesEnabled(True)

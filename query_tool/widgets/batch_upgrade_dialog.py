@@ -14,7 +14,8 @@ from query_tool.utils.theme_manager import t
 from query_tool.utils import StyleManager
 from query_tool.utils.logger import logger
 from query_tool.utils.thread_manager import ThreadManager
-from query_tool.utils.upgrade_service import prepare_and_send_upgrade
+from query_tool.utils.firmware_api import resolve_firmware_upgrade_md5
+from query_tool.utils.upgrade_service import dispatch_firmware_upgrade
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
@@ -220,7 +221,10 @@ class BatchUpgradeWorker(QObject):
     all_done = pyqtSignal()
     progress = pyqtSignal(str)
     
-    def __init__(self, devices, device_identify, file_url, device_query=None, token=None, host=None, max_workers=30):
+    def __init__(
+        self, devices, device_identify, file_url, device_query=None, token=None, host=None, max_workers=30,
+        *, firmware_id=None, firmware_md5="",
+    ):
         super().__init__()
         self.devices = devices  # [(sn, dev_id), ...]
         self.device_identify = device_identify
@@ -229,6 +233,8 @@ class BatchUpgradeWorker(QObject):
         self.token = token or (device_query.token if device_query else None)
         self.host = host or (device_query.host if device_query else 'console.seetong.com')
         self.max_workers = max_workers
+        self.firmware_id = firmware_id
+        self.firmware_md5 = firmware_md5
         self._stop = False
     
     def stop(self):
@@ -239,7 +245,7 @@ class BatchUpgradeWorker(QObject):
         if self._stop:
             return sn, 'failed', '任务已停止'
         try:
-            status, message = prepare_and_send_upgrade(
+            status, message = dispatch_firmware_upgrade(
                 sn,
                 dev_id,
                 self.device_identify,
@@ -248,6 +254,7 @@ class BatchUpgradeWorker(QObject):
                 token=self.token,
                 host=self.host,
                 max_wake_times=3,
+                firmware_md5=self.firmware_md5,
             )
             return sn, status, message
         except Exception as e:
@@ -258,6 +265,8 @@ class BatchUpgradeWorker(QObject):
         try:
             total = len(self.devices)
             completed = 0
+            if total and not self._stop:
+                self.firmware_md5 = resolve_firmware_upgrade_md5(self.firmware_id, self.firmware_md5)
             
             with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
                 futures = {
@@ -285,7 +294,10 @@ class BatchUpgradeThread(QThread):
     all_done = pyqtSignal()
     progress = pyqtSignal(str)
     
-    def __init__(self, devices, device_identify, file_url, device_query=None, token=None, host=None, max_workers=30):
+    def __init__(
+        self, devices, device_identify, file_url, device_query=None, token=None, host=None, max_workers=30,
+        *, firmware_id=None, firmware_md5="",
+    ):
         super().__init__()
         self.worker = BatchUpgradeWorker(
             devices,
@@ -295,6 +307,8 @@ class BatchUpgradeThread(QThread):
             token=token,
             host=host,
             max_workers=max_workers,
+            firmware_id=firmware_id,
+            firmware_md5=firmware_md5,
         )
         self.worker.single_result.connect(self.single_result)
         self.worker.all_done.connect(self.all_done)
@@ -976,6 +990,8 @@ class BatchUpgradeDialog(AdaptiveDialog):
             file_url,
             device_query=self.device_query,
             max_workers=self.thread_count,
+            firmware_id=self.selected_firmware.get('id'),
+            firmware_md5=self.selected_firmware.get('file_md5', ''),
         )
 
         def on_upgrade_result(_sn, status, _message, result_stats=stats):

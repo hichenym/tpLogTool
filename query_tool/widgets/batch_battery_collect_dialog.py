@@ -342,6 +342,7 @@ class BatchBatteryCollectDialog(AdaptiveDialog):
         if self.device_query and not self.device_query.init_error:
             token = self.device_query.token
             host = self.device_query.host
+            device_query = self.device_query
         else:
             from query_tool.utils.config import get_account_config
             from query_tool.utils.device_query import DeviceQuery
@@ -359,6 +360,7 @@ class BatchBatteryCollectDialog(AdaptiveDialog):
                 return
             token = dq.token
             host = dq.host
+            device_query = dq
 
         self._emit_log(f"开始批量查询 {len(self.devices)} 台设备电池电量，线程数: {self.thread_count}")
 
@@ -366,8 +368,8 @@ class BatchBatteryCollectDialog(AdaptiveDialog):
             self.devices, 'battery',
             start_time.toString("yyyy-MM-dd HH:mm:ss"),
             end_time.toString("yyyy-MM-dd HH:mm:ss"),
-            token, host,
-            self.thread_count
+            token, host, self.thread_count,
+            device_query=device_query
         )
         self.query_thread.progress.connect(self.on_device_progress)
         self.query_thread.finished.connect(self.on_query_complete)

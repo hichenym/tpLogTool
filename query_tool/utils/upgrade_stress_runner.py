@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .device_query import DeviceQuery
+from .firmware_api import resolve_firmware_upgrade_md5
 from .logger import logger
 from .task_center import (
     append_task_record,
@@ -22,7 +23,7 @@ from .task_center import (
     TASK_STATUS_PAUSED,
     update_task,
 )
-from .upgrade_service import prepare_and_send_upgrade, query_device_version
+from .upgrade_service import dispatch_firmware_upgrade, query_device_version
 
 
 SUMMARY_KEYS = ("success", "offline", "wake_failed", "failed")
@@ -155,13 +156,14 @@ def _process_single_device(task_name: str, cycle_index: int, mode: str, device_q
     if target_firmware is None:
         return _build_record(task_name, cycle_index, device, current_version, None, "failed", select_error)
 
-    status, message = prepare_and_send_upgrade(
+    status, message = dispatch_firmware_upgrade(
         str(device.get("sn", "")),
         str(device.get("dev_id", "")),
         target_firmware.get("identifier", ""),
         target_firmware.get("download_url", ""),
         device_query=device_query,
         max_wake_times=3,
+        firmware_md5=target_firmware.get("file_md5", ""),
     )
     return _build_record(task_name, cycle_index, device, current_version, target_firmware, status, message)
 
@@ -230,6 +232,10 @@ def run_task(task_id: str) -> int:
             progress_total=total_cycles,
             progress_text=f"任务开始，共 {len(devices)} 台设备，{total_cycles} 轮",
         )
+
+        # 同一固件的 MD5 在本次任务的所有设备和轮次间共用。
+        for firmware in firmwares:
+            firmware["file_md5"] = resolve_firmware_upgrade_md5(firmware.get("id"), firmware.get("file_md5"))
 
         for cycle_index in range(resume_from_cycle, total_cycles + 1):
             if not _wait_for_task_ready(task_id):

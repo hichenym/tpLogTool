@@ -12,9 +12,7 @@ from .custom_widgets import set_dark_title_bar
 from query_tool.utils.theme_manager import t
 from query_tool.utils import StyleManager
 from query_tool.utils.logger import logger
-from query_tool.utils.session_manager import SessionManager
 from query_tool.utils.thread_manager import ThreadManager
-import json
 
 
 class StatusQueryThread(QThread):
@@ -75,52 +73,22 @@ class RebootThread(QThread):
     """重启设备线程"""
     finished_signal = pyqtSignal(bool, str)  # success, message
     
-    def __init__(self, sn, reboot_time, token, host):
+    def __init__(self, sn, dev_id, reboot_time, device_query):
         super().__init__()
         self.sn = sn
+        self.dev_id = dev_id
         self.reboot_time = reboot_time
-        self.token = token
-        self.host = host
-    
+        self.device_query = device_query
+
     def run(self):
-        """执行重启"""
         try:
-            session = SessionManager().get_console_session(self.host, 'reboot')
-            
-            url = f"https://{self.host}/api/seetong-siot-device/console/device/operate/sendCommand"
-            
-            headers = {
-                "Content-Type": "application/json",
-                "Authorization": "Basic c2VldG9uZ19jbG91ZF9hZG1pbjpzZWV0b25nX2Nsb3VkX2FkbWluX3NlY3JldA==",
-                "Seetong-Auth": self.token,
-            }
-            
-            # 构建参数
-            params_dict = {"reboot_time": self.reboot_time}
-            params_json = json.dumps(params_dict)
-            
-            data = {
-                "moduleCode": "default",
-                "code": "reboot",
-                "params": params_json,
-                "sn": self.sn,
-                "sourceType": "1"
-            }
-            
-            response = session.post(url, json=data, headers=headers, verify=False, timeout=10)
-            
-            if response.status_code == 200:
-                result = response.json()
-                if result.get('code') == 200 and result.get('success'):
-                    self.finished_signal.emit(True, "重启命令已发送")
-                else:
-                    msg = result.get('msg', '操作失败')
-                    self.finished_signal.emit(False, msg)
-            else:
-                self.finished_signal.emit(False, f"HTTP {response.status_code}")
-        except Exception as e:
-            logger.error(f"重启出错: {e}")
-            self.finished_signal.emit(False, f"重启出错: {str(e)}")
+            status, message = self.device_query.send_reboot_command(
+                self.dev_id, self.reboot_time, return_detail=True, sn=self.sn,
+            )
+            self.finished_signal.emit(status == "success", message)
+        except Exception as exc:
+            logger.error(f"重启出错: {exc}")
+            self.finished_signal.emit(False, f"重启出错: {exc}")
 
 
 class RebootDialog(AdaptiveDialog):
@@ -409,7 +377,7 @@ class RebootDialog(AdaptiveDialog):
         
         # 启动重启线程
         if self.device_query and self.device_query.token:
-            thread = RebootThread(self.sn, reboot_time, self.device_query.token, self.device_query.host)
+            thread = RebootThread(self.sn, self.dev_id, reboot_time, self.device_query)
             thread.finished_signal.connect(self.on_reboot_finished)
             thread.finished.connect(lambda: thread.deleteLater())
             self.thread_mgr.add("reboot", thread)

@@ -625,7 +625,7 @@ class DeviceSession:
         self._device_online = False
         self._device_unreachable = False
         self._device_is_4g = False
-        self._emit_status("正在检查设备状态...")
+        self._emit_status("检查设备状态...")
         self.cloud_credentials = self._load_cloud_credentials_for_connect(force_refresh)
         status = self._probe_device_status_via_siot_helper(self.cloud_credentials)
         self._apply_device_status(status)
@@ -634,9 +634,8 @@ class DeviceSession:
             self._emit_status(f"设备：{self.device.sn}不在线")
             raise SiotError(f"设备：{self.device.sn}不在线")
         if sleeping:
-            self._emit_status("设备休眠，正在唤醒...")
+            self._emit_status("唤醒休眠设备...")
             self._prepare_device_via_siot_helper()
-            self._emit_status("唤醒成功")
         self._emit_status("正在连接设备...")
         self._connect_signaling()
         self._query_device(wait_timeout=self._query_device_wait_timeout())

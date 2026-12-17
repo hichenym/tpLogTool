@@ -12,7 +12,7 @@ from .custom_widgets import set_dark_title_bar
 from query_tool.utils.theme_manager import t
 from query_tool.utils.style_manager import StyleManager
 from query_tool.utils.logger import logger
-from query_tool.utils.session_manager import SessionManager
+from query_tool.utils.port_mapping_service import dispatch_port_mapping, is_valid_server_port, normalize_server_ipv4
 from query_tool.utils.thread_manager import ThreadManager
 import json
 
@@ -70,56 +70,27 @@ class PortMappingThread(QThread):
     """端口穿透命令发送线程"""
     finished_signal = pyqtSignal(bool, str, str)  # success, message, data
     
-    def __init__(self, sn, ip, port, token, host):
+    def __init__(self, sn, dev_id, ip, port, device_query):
         super().__init__()
         self.sn = sn
+        self.dev_id = dev_id
         self.ip = ip
         self.port = port
-        self.token = token
-        self.host = host
-    
+        self.device_query = device_query
+
     def run(self):
         try:
-            session = SessionManager().get_console_session(self.host, 'port_mapping')
-            url = f"https://{self.host}/api/seetong-siot-device/console/device/operate/sendCommand"
-            
-            headers = {
-                "Content-Type": "application/json",
-                "Authorization": "Basic c2VldG9uZ19jbG91ZF9hZG1pbjpzZWV0b25nX2Nsb3VkX2FkbWluX3NlY3JldA==",
-                "Seetong-Auth": self.token,
-            }
-            
-            params_dict = {
-                "ip": self.ip,
-                "port": self.port
-            }
-            params_json = json.dumps(params_dict)
-            
-            data = {
-                "moduleCode": "default",
-                "code": "portmapDebug",
-                "params": params_json,
-                "sn": self.sn,
-                "sourceType": "1"
-            }
-            
-            response = session.post(url, json=data, headers=headers, verify=False, timeout=10)
-            
-            if response.status_code == 200:
-                result = response.json()
-                if result.get('code') == 200 and result.get('success'):
-                    data_value = result.get('data', '')
-                    self.finished_signal.emit(True, "端口穿透成功", data_value)
-                elif result.get('code') == 20001:
-                    self.finished_signal.emit(False, "设备不在线，操作失败", "")
-                else:
-                    msg = result.get('msg', '操作失败')
-                    self.finished_signal.emit(False, msg, "")
-            else:
-                self.finished_signal.emit(False, f"HTTP {response.status_code}", "")
-        except Exception as e:
-            logger.error(f"端口穿透出错: {e}")
-            self.finished_signal.emit(False, f"端口穿透出错: {str(e)}", "")
+            status, message, data = dispatch_port_mapping(
+                self.device_query, self.sn, self.dev_id, self.ip, self.port,
+            )
+            if data is None:
+                data = ""
+            elif not isinstance(data, str):
+                data = json.dumps(data, ensure_ascii=False)
+            self.finished_signal.emit(status == "success", message, data)
+        except Exception as exc:
+            logger.error(f"端口穿透出错: {exc}")
+            self.finished_signal.emit(False, f"端口穿透出错: {exc}", "")
 
 
 class PortMappingDialog(AdaptiveDialog):
@@ -365,7 +336,7 @@ class PortMappingDialog(AdaptiveDialog):
             return
         
         # 验证IP地址格式
-        if self.validate_ip(text):
+        if normalize_server_ipv4(text) is not None:
             # 格式正确，恢复默认样式
             self.ip_input.setStyleSheet("")
         else:
@@ -381,16 +352,9 @@ class PortMappingDialog(AdaptiveDialog):
             return
         
         # 验证端口格式和范围
-        if text.isdigit():
-            port_num = int(text)
-            if 1 <= port_num <= 65535:
-                # 格式正确，恢复默认样式
-                self.port_input.setStyleSheet("")
-            else:
-                # 端口超出范围，显示红色边框
-                self.port_input.setStyleSheet(f"QLineEdit {{ border: 1px solid {t('status_offline')}; border-radius: 3px; padding: 4px; }}")
+        if is_valid_server_port(text):
+            self.port_input.setStyleSheet("")
         else:
-            # 不是数字，显示红色边框
             self.port_input.setStyleSheet(f"QLineEdit {{ border: 1px solid {t('status_offline')}; border-radius: 3px; padding: 4px; }}")
     
     def on_confirm(self):
@@ -411,22 +375,14 @@ class PortMappingDialog(AdaptiveDialog):
             return
         
         # 验证IP地址格式
-        if not self.validate_ip(ip):
+        if normalize_server_ipv4(ip) is None:
             if self.parent_window:
                 self.parent_window.show_warning("IP地址格式不正确，请输入有效的IPv4地址（例如：192.168.1.1）")
             return
         
-        # 验证端口是否为数字
-        if not port.isdigit():
+        if not is_valid_server_port(port):
             if self.parent_window:
-                self.parent_window.show_warning("端口必须为数字")
-            return
-        
-        # 验证端口范围（1-65535）
-        port_num = int(port)
-        if port_num < 1 or port_num > 65535:
-            if self.parent_window:
-                self.parent_window.show_warning("端口号必须在 1-65535 之间")
+                self.parent_window.show_warning("请输入 1 至 65535 之间的十进制端口号")
             return
         
         # 禁用所有按钮
@@ -449,13 +405,6 @@ class PortMappingDialog(AdaptiveDialog):
                 self.parent_window.show_error("查询状态失败，操作取消")
             self.restore_buttons()
     
-    def validate_ip(self, ip):
-        """验证IP地址格式"""
-        import re
-        # IPv4地址正则表达式
-        pattern = r'^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$'
-        return re.match(pattern, ip) is not None
-    
     def on_confirm_status_checked(self, is_online, message, ip, port):
         """确认前状态检查完成"""
         if not is_online:
@@ -469,11 +418,7 @@ class PortMappingDialog(AdaptiveDialog):
         """发送端口穿透命令"""
         if self.device_query and self.device_query.token:
             thread = PortMappingThread(
-                self.sn,
-                ip,
-                port,
-                self.device_query.token,
-                self.device_query.host
+                self.sn, self.dev_id, ip, port, self.device_query,
             )
             thread.finished_signal.connect(self.on_port_mapping_finished)
             thread.finished.connect(lambda: thread.deleteLater())
@@ -488,7 +433,7 @@ class PortMappingDialog(AdaptiveDialog):
         """端口穿透命令发送完成"""
         if success:
             if self.parent_window:
-                self.parent_window.show_success(f"端口穿透命令发送成功: {self.sn}")
+                self.parent_window.show_success(f"{message}: {self.sn}")
             self.accept()
         else:
             if self.parent_window:

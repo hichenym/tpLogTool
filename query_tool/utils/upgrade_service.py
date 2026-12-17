@@ -2,9 +2,16 @@ from __future__ import annotations
 
 import json
 
-from .device_query import DeviceQuery, ensure_device_online_for_upgrade
+from .device_query import (
+    DEVICE_COMMAND_PATH,
+    DeviceQuery,
+    _build_auth_headers,
+    command_dispatch_result,
+    ensure_device_online_for_upgrade,
+)
 from .logger import logger
 from .session_manager import SessionManager
+from .thing_model_api import invoke_function, resolve_thing_model_support
 
 
 def query_device_version(device_query: DeviceQuery, dev_id: str) -> str:
@@ -33,12 +40,7 @@ def send_upgrade_command(
         return "failed", "缺少访问令牌"
 
     session = SessionManager().get_console_session(current_host, 'upgrade')
-    url = f"https://{current_host}/api/seetong-siot-device/console/device/operate/sendCommand"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": "Basic c2VldG9uZ19jbG91ZF9hZG1pbjpzZWV0b25nX2Nsb3VkX2FkbWluX3NlY3JldA==",
-        "Seetong-Auth": current_token,
-    }
+    url = f"https://{current_host}{DEVICE_COMMAND_PATH}"
     params_dict = {
         "device_identify": device_identify,
         "file_url": file_url,
@@ -51,16 +53,37 @@ def send_upgrade_command(
         "sourceType": "1",
     }
 
-    response = session.post(url, json=payload, headers=headers, verify=False, timeout=timeout)
-    if response.status_code != 200:
-        return "failed", f"HTTP {response.status_code}"
+    response = session.post(
+        url, json=payload, headers=_build_auth_headers(current_token), verify=False, timeout=timeout,
+    )
+    return command_dispatch_result(response, "升级命令已发送")
 
-    result = response.json()
-    if result.get("code") == 200 and result.get("success"):
-        return "success", "升级命令已发送"
-    if result.get("code") == 20001:
-        return "offline", "设备不在线，操作失败"
-    return "failed", result.get("msg", "操作失败")
+
+def send_thing_model_upgrade(
+    sn: str,
+    device_identify: str,
+    file_url: str,
+    firmware_md5: str,
+    *,
+    token: str,
+    host: str,
+    timeout: int = 10,
+) -> tuple[str, str]:
+    """下发物模型 system/upgrade 功能指令。"""
+    if not token:
+        return "failed", "缺少访问令牌"
+
+    file_url = file_url.strip()
+    if not file_url or len(file_url.encode('utf-8')) >= 1024:
+        return "failed", "物模型升级需要非空且小于 1024 字节的固件下载地址"
+
+    params = {"file_url": file_url}
+    if device_identify and device_identify.strip():
+        params["device_identify"] = device_identify.strip()
+    if firmware_md5 and firmware_md5.strip():
+        params["md5"] = firmware_md5.strip()
+    response = invoke_function(sn, "system", "upgrade", params, token=token, host=host, timeout=timeout)
+    return command_dispatch_result(response, "升级命令已发送")
 
 
 def prepare_and_send_upgrade(
@@ -74,7 +97,59 @@ def prepare_and_send_upgrade(
     max_wake_times: int = 3,
     timeout: int = 10,
 ) -> tuple[str, str]:
-    """Ensure device is online first, then send the upgrade command."""
+    """按原有升级协议检查在线状态并下发指令。"""
+    return _prepare_upgrade(
+        sn, dev_id, device_query, token, host, max_wake_times,
+        lambda auth_token, console_host: send_upgrade_command(
+            sn, device_identify, file_url, device_query=device_query,
+            token=auth_token, host=console_host, timeout=timeout,
+        ),
+    )
+
+
+def dispatch_firmware_upgrade(
+    sn: str,
+    dev_id: str,
+    device_identify: str,
+    file_url: str,
+    device_query: DeviceQuery | None = None,
+    token: str | None = None,
+    host: str | None = None,
+    max_wake_times: int = 3,
+    timeout: int = 10,
+    *,
+    firmware_md5: str = "",
+) -> tuple[str, str]:
+    """根据设备详情，选择对应的升级协议。"""
+    sn = str(sn or '').strip()
+    auth_context = device_query if device_query is not None else token
+    current_host = host or (device_query.host if device_query else "console.seetong.com")
+    if not (device_query.token if device_query is not None else token):
+        return "failed", "缺少访问令牌"
+
+    try:
+        dev_id, support = resolve_thing_model_support(sn, dev_id, auth_context, current_host)
+    except Exception as exc:
+        message = f"无法判定设备物模型能力：{exc}"
+        logger.warning(f"升级设备 {sn} 失败：{message}")
+        return "failed", message
+
+    if not support:
+        return prepare_and_send_upgrade(
+            sn, dev_id, device_identify, file_url, device_query=device_query, token=token,
+            host=current_host, max_wake_times=max_wake_times, timeout=timeout,
+        )
+
+    return _prepare_upgrade(
+        sn, dev_id, device_query, token, current_host, max_wake_times,
+        lambda auth_token, console_host: send_thing_model_upgrade(
+            sn, device_identify, file_url, firmware_md5,
+            token=auth_token, host=console_host, timeout=timeout,
+        ),
+    )
+
+
+def _prepare_upgrade(sn, dev_id, device_query, token, host, max_wake_times, send_command):
     auth_context = device_query if device_query is not None else token
     current_host = host or (device_query.host if device_query else "console.seetong.com")
     can_upgrade, status, message = ensure_device_online_for_upgrade(
@@ -89,15 +164,7 @@ def prepare_and_send_upgrade(
 
     try:
         current_token = device_query.token if device_query is not None else token
-        return send_upgrade_command(
-            sn,
-            device_identify,
-            file_url,
-            device_query=device_query,
-            token=current_token,
-            host=current_host,
-            timeout=timeout,
-        )
+        return send_command(current_token, current_host)
     except Exception as exc:
         logger.error(f"升级设备 {sn} 出错: {exc}")
         return "failed", str(exc)

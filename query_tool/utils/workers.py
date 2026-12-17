@@ -54,7 +54,6 @@ class QueryWorker(QObject):
                 dev_id = record.get('devId')
                 sn = record.get('devSN', value if query_type == 'sn' else '')
                 password = self.query.get_cloud_password(dev_id) if dev_id else ''
-                node_info = self.query.get_access_node(dev_id=dev_id) if dev_id else {}
                 # 使用新接口获取版本号
                 version = self.query.get_device_version(dev_id) if dev_id else ''
                 try:
@@ -65,6 +64,12 @@ class QueryWorker(QObject):
                 online_status = status_snapshot.get('online', -2)
                 last_heartbeat = status_snapshot.get('last_heartbeat', '')
                 is_siot = status_snapshot.get('is_siot')
+                node_info = None
+                if dev_id and is_siot is not False:
+                    try:
+                        node_info = self.query.get_access_node(dev_id=dev_id)
+                    except Exception as e:
+                        logger.warning(f"查询 SIOT 网关失败 {sn}: {e}")
                 # 型号优先沿用原有 header 取值逻辑；非 siot 场景允许失败后回退到版本提取。
                 model = ''
                 try:
@@ -88,6 +93,8 @@ class QueryWorker(QObject):
                     'id': str(dev_id) if dev_id else '',
                     'password': password or '',
                     'node': node_info.get('serverId', '') if node_info else '',
+                    'battery': status_snapshot.get('battery'),
+                    'p2p_node': status_snapshot.get('p2p_node', ''),
                     'model': model or '',
                     'version': version or '',
                     'online': online_status,
@@ -447,13 +454,12 @@ class PhoneQueryWorker(QObject):
                             # 密码获取失败不影响其他信息
                             pass
                         
-                        try:
-                            # 获取节点
-                            node_info = query.get_access_node(dev_id=dev_id)
-                            node = node_info.get('serverId', '') if node_info else ''
-                        except Exception as e:
-                            # 节点获取失败不影响其他信息
-                            pass
+                        if is_siot is not False:
+                            try:
+                                node_info = query.get_access_node(dev_id=dev_id)
+                                node = node_info.get('serverId', '') if node_info else ''
+                            except Exception as e:
+                                logger.warning(f"查询 SIOT 网关失败 {standard_sn}: {e}")
                         
                         try:
                             # 获取版本
@@ -476,6 +482,8 @@ class PhoneQueryWorker(QObject):
                         'id': str(dev_id) if dev_id else '',
                         'password': password,
                         'node': node,
+                        'battery': status_snapshot.get('battery'),
+                        'p2p_node': status_snapshot.get('p2p_node', ''),
                         'model': model,
                         'version': version,
                         'online': online_status,

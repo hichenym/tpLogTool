@@ -540,6 +540,7 @@ class UpgradeStressDialog(AdaptiveDialog):
                         "identifier": firmware.get("identifier", ""),
                         "download_url": firmware.get("download_url", ""),
                         "id": firmware.get("id", ""),
+                        "file_md5": firmware.get("file_md5", ""),
                     }
                 )
         return firmwares

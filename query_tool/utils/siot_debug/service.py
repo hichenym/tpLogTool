@@ -335,8 +335,8 @@ class SiotDebugWorker(QObject):
         if self._is_connect_cancelled():
             return
 
-        if event in ("status", "lookup_done"):
-            self.status_message.emit(_normalize_user_message(raw_message))
+        if event == "status":
+            self.status_message.emit(message)
             return
 
         if event == "output":

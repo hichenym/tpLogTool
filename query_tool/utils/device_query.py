@@ -14,6 +14,11 @@ from threading import Lock
 from .environment import console_host, normalize_environment
 
 
+DEVICE_LIST_PATH = '/api/seetong-device/device-basic-info/list'
+DEVICE_DETAIL_PATH = '/api/seetong-device/device-basic-info/detail'
+DEVICE_COMMAND_PATH = '/api/seetong-siot-device/console/device/operate/sendCommand'
+
+
 class DeviceQuery:
     """设备查询类"""
     def __init__(self, env, username, password, use_cache=True):
@@ -216,7 +221,7 @@ class DeviceQuery:
             params['deviceSn'] = dev_sn
         if dev_id:
             params['devId'] = dev_id
-        res = self._request('/api/seetong-device/device-basic-info/list', params)
+        res = self._request(DEVICE_LIST_PATH, params)
         self._cache_device_records(res.get('data', {}).get('records', []) if res else [])
         return res
 
@@ -235,7 +240,7 @@ class DeviceQuery:
 
     def get_device_detail(self, dev_id):
         params = {"devId": dev_id}
-        res = self._request('/api/seetong-device/device-basic-info/detail', params)
+        res = self._request(DEVICE_DETAIL_PATH, params)
         if res and res.get('data'):
             data = res.get('data') or {}
             self._cache_device_identity(
@@ -379,7 +384,7 @@ class DeviceQuery:
         return None
 
     def get_device_status_snapshot(self, dev_id=None, sn=None, is_siot=None):
-        """统一返回设备页所需的在线状态和最后心跳时间。"""
+        """返回设备页所需的在线状态、最后心跳和 P2P 接入节点。"""
         resolved_dev_id = str(dev_id or "").strip()
         resolved_sn = str(sn or "").strip()
 
@@ -397,6 +402,15 @@ class DeviceQuery:
 
         running_data = self.get_device_running_status(resolved_dev_id) if resolved_dev_id else {}
         last_heartbeat = str(running_data.get('devLastLoginTM') or '')
+        p2p_node = ''
+        if is_siot is False:
+            domain = str(running_data.get('p2PServerDomain') or '').strip()
+            address = str(running_data.get('p2PServerIP') or '').strip()
+            p2p_node = domain or address
+            port = str(running_data.get('p2PServerPort') or '').strip()
+            if p2p_node and port and port != '0':
+                host = f'[{p2p_node}]' if ':' in p2p_node and not p2p_node.startswith('[') else p2p_node
+                p2p_node = f'{host}:{port}'
 
         if is_siot is True:
             header_data = self.get_device_header(resolved_sn).get('data', {}) if resolved_sn else {}
@@ -424,8 +438,44 @@ class DeviceQuery:
         return {
             'is_siot': is_siot,
             'online': online_status,
+            'battery': self.get_latest_battery(resolved_sn, resolved_dev_id),
             'last_heartbeat': last_heartbeat,
+            'p2p_node': p2p_node,
         }
+
+    def get_latest_battery(self, sn, dev_id):
+        from .thing_model_api import resolve_thing_model_support
+        from .telemetry_service import TELEMETRY_LIST_PATH, _parse_battery_value
+
+        if not sn:
+            return None
+        try:
+            _, supports_model = resolve_thing_model_support(sn, dev_id, self, self.host)
+            if supports_model:
+                response = self._request_json(TELEMETRY_LIST_PATH, {
+                    'sn': sn, 'moduleCode': 'power', 'attrCode': 'batteryPercent',
+                    'pageNo': 1, 'pageSize': 1,
+                })
+            else:
+                response = self._request(
+                    '/api/seetong-siot-device/console/data/report/device/battery/level/trend',
+                    {'deviceSn': sn, 'zone': '+08:00', 'startTimestamp': 0,
+                     'endTimestamp': int(time.time())},
+                )
+            if response.get('code') != 200 or not response.get('success'):
+                return None
+            data = response.get('data') or {}
+            if supports_model:
+                records = data.get('records') or []
+                value = records[0].get('value') if records else None
+            else:
+                samples = zip(data.get('dates', []), data.get('batteryLevels', []))
+                _, value = max(samples, key=lambda sample: sample[0], default=(None, None))
+            battery = _parse_battery_value(value)
+            return battery if battery is not None and 0 <= battery <= 100 else None
+        except Exception as exc:
+            logger.warning(f'Battery query failed for {sn}: {exc}')
+            return None
 
     def get_device_bind_user(self, dev_id):
         """获取设备绑定用户信息"""
@@ -473,60 +523,12 @@ class DeviceQuery:
         data = res['data']
         return {'serverId': data.get('serverId')}
     
-    def send_reboot_command(self, dev_id, reboot_time, return_detail=False):
-        """
-        发送重启命令
-        
-        Args:
-            dev_id: 设备ID
-            reboot_time: 重启时间，"now" 或 "after_five_minute"
-            return_detail: 是否返回详细结果
-        
-        Returns:
-            bool | tuple[str, str]: 是否成功或详细结果
-        """
-        try:
-            url = f'https://{self.host}/api/seetong-siot-device/console/device/operate/sendCommand'
-            headers = {
-                "Content-Type": "application/json",
-                "Authorization": "Basic c2VldG9uZ19jbG91ZF9hZG1pbjpzZWV0b25nX2Nsb3VkX2FkbWluX3NlY3JldA==",
-                "Seetong-Auth": self.token,
-            }
-            
-            # 构建参数
-            params_dict = {"reboot_time": reboot_time}
-            params_json = json.dumps(params_dict)
-            
-            # 通过 dev_id 获取 SN
-            device_info = self.get_device_info(dev_id=dev_id)
-            records = device_info.get('data', {}).get('records', [])
-            if not records:
-                return ('failed', '未找到设备信息') if return_detail else False
-            sn = records[0].get('devSN', '')
-            if not sn:
-                return ('failed', '设备SN为空') if return_detail else False
-            
-            data = {
-                "moduleCode": "default",
-                "code": "reboot",
-                "params": params_json,
-                "sn": sn,
-                "sourceType": "1"
-            }
-            
-            response = self.session.post(url, json=data, headers=headers, verify=False, timeout=10)
-            response.raise_for_status()
-            
-            result = response.json()
-            if result.get('code') == 200 and result.get('success', False):
-                return ('success', '重启命令已发送') if return_detail else True
-            if result.get('code') == 20001:
-                return ('offline', '设备不在线，操作失败') if return_detail else False
-            msg = result.get('msg', '操作失败')
-            return ('failed', msg) if return_detail else False
-        except Exception as e:
-            logger.error(f"发送重启命令失败: {e}")
-            return ('failed', str(e)) if return_detail else False
+    def send_reboot_command(self, dev_id, reboot_time, return_detail=False, *, sn=None):
+        """按设备能力下发重启，返回布尔值或 (状态, 消息)。"""
+        from .reboot_service import dispatch_reboot
+
+        status, message = dispatch_reboot(self, dev_id, reboot_time, sn=sn)
+        return (status, message) if return_detail else status == "success"
 
 
 def _resolve_auth_context(token_or_query, host='console.seetong.com'):
@@ -534,6 +536,23 @@ def _resolve_auth_context(token_or_query, host='console.seetong.com'):
     if isinstance(token_or_query, DeviceQuery):
         return token_or_query.token, token_or_query.host, token_or_query
     return token_or_query, host, None
+
+
+def command_dispatch_receipt(response, sent_message):
+    """返回平台 sendCommand 的下发状态、说明和回执数据。"""
+    if response.status_code != 200:
+        return "failed", f"HTTP {response.status_code}", None
+    result = response.json()
+    if result.get("code") == 200 and result.get("success"):
+        return "success", sent_message, result.get("data")
+    if result.get("code") == 20001:
+        return "offline", "设备不在线，操作失败", None
+    return "failed", result.get("msg", "操作失败"), None
+
+
+def command_dispatch_result(response, sent_message):
+    status, message, _ = command_dispatch_receipt(response, sent_message)
+    return status, message
 
 
 def _build_auth_headers(token):
@@ -567,6 +586,47 @@ def _request_with_token(api_path, token, host='console.seetong.com', params=None
                 time.sleep(2 ** attempt)
 
     raise Exception(f"API 请求失败（重试{retry}次）: {api_path}, {last_error}")
+
+
+def get_device_detail_for_command(sn, dev_id, token_or_query, host='console.seetong.com'):
+    """按 SN 或设备 ID 查询指令目标的设备详情。"""
+    token, host, query = _resolve_auth_context(token_or_query, host)
+    sn = str(sn or '').strip()
+    resolved_id = str(dev_id or '').strip()
+    if not sn:
+        raise ValueError('缺少设备 SN')
+
+    if not resolved_id:
+        if query is not None:
+            info = query.get_device_info(dev_sn=sn)
+        else:
+            info = _request_with_token(
+                DEVICE_LIST_PATH, token, host,
+                params={'current': '1', 'size': '10', 'descs': 'devId', 'deviceSn': sn},
+            )
+        records = ((info or {}).get('data') or {}).get('records') or []
+        matches = {
+            str(row.get('devId') or row.get('id') or row.get('deviceId') or '').strip()
+            for row in records
+            if str(row.get('devSN') or row.get('deviceSn') or row.get('sn') or '').strip().upper() == sn.upper()
+        }
+        matches.discard('')
+        if len(matches) != 1:
+            raise ValueError('无法根据设备 SN 确定唯一的设备 ID')
+        resolved_id = matches.pop()
+
+    if query is not None:
+        response = query.get_device_detail(resolved_id)
+    else:
+        response = _request_with_token(DEVICE_DETAIL_PATH, token, host, params={'devId': resolved_id})
+    detail = (response or {}).get('data')
+    if (response or {}).get('code', 200) != 200 or not isinstance(detail, dict) or not detail:
+        raise ValueError('平台未返回设备详情')
+
+    detail_sn = str(detail.get('devSN') or detail.get('deviceSn') or detail.get('sn') or '').strip()
+    if detail_sn and detail_sn.upper() != sn.upper():
+        raise ValueError('设备详情的 SN 与指令目标不一致')
+    return resolved_id, detail
 
 
 def _normalize_online_status_value(online_status, default=-2):
@@ -633,7 +693,7 @@ def query_device_online_state(sn, token_or_query, host='console.seetong.com', de
 
         if not resolved_dev_id:
             info = _request_with_token(
-                '/api/seetong-device/device-basic-info/list',
+                DEVICE_LIST_PATH,
                 token,
                 host,
                 params={

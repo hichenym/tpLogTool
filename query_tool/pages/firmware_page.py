@@ -1200,8 +1200,8 @@ class FirmwarePage(BasePage):
             )
             return
 
-        identifier = str(firmware_data.get('device_identify') or '未知').strip()
-        self.show_progress(f"正在立即下发升级: {identifier}（{len(sn_list)} 台）...")
+        identifier = str(firmware_data.get('device_identify') or '').strip()
+        self.show_progress(f"正在立即下发升级: {identifier or '未知'}（{len(sn_list)} 台）...")
 
         devices = [(sn, "") for sn in sn_list]
         stats = {'success': 0, 'offline': 0, 'wake_failed': 0, 'failed': 0}
@@ -1212,6 +1212,8 @@ class FirmwarePage(BasePage):
             file_url,
             device_query=device_query,
             max_workers=min(30, max(1, len(devices))),
+            firmware_id=firmware_data.get('id'),
+            firmware_md5=firmware_data.get('file_md5', ''),
         )
 
         def on_single_result(_sn, status, _message):
