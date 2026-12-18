@@ -93,16 +93,22 @@ class DebugPageMessageTests(unittest.TestCase):
             _flush_pending_output=MagicMock(),
             show_success=MagicMock(),
         )
-        page._format_connect_result_message = lambda result, sn="", detail="", model="": (
-            DebugPage._format_connect_result_message(page, result, sn, detail, model)
-        )
-
+        page.sn_input.text.return_value = "0C2811E3A2983A9C"
         DebugPage.on_connected(
             page,
-            {"sn": "0C2811E3A2983A9C", "connected_protocol": "tpsrtc"},
+            {"sn": "0C2811E3A2983A9C", "model": "TD53E32", "connected_protocol": "tpsrtc"},
         )
 
         page.append_output.assert_called_once_with("连接成功 0C2811E3A2983A9C")
+
+    def test_disconnect_shows_only_sn_when_model_is_known(self):
+        page = MagicMock()
+        page.current_context = {"sn": "SN001", "model": "TD53E32"}
+
+        DebugPage.on_disconnected(page, "连接断开")
+
+        page.append_output.assert_called_once_with("连接断开 SN001")
+        page.show_info.assert_called_once_with("连接断开 SN001")
 
     def test_unexpected_disconnect_shows_exact_message_and_returns_to_login(self):
         page = MagicMock()

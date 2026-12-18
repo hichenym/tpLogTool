@@ -125,7 +125,10 @@ class _FakeQuery:
         return None
 
     def get_device_header(self, dev_sn):
-        raise AssertionError("model fallback should not request device header")
+        return {"data": {"productName": f"Model-{dev_sn}"}}
+
+    def get_device_name(self, dev_id):
+        return f"Name-{dev_id}"
 
     def get_device_version(self, dev_id):
         raise AssertionError("model fallback should not request device version")
@@ -201,14 +204,15 @@ class SiotDebugConnectOptimizationTests(unittest.TestCase):
         self.assertEqual("cid", payload["cloud"]["credentials"]["client_id"])
         self.assertEqual("SN001", payload["device"]["sn"])
 
-    def test_resolve_device_credentials_skips_model_fallback_requests(self):
+    def test_resolve_device_credentials_reads_model_from_device_header(self):
         with mock.patch.object(service, "get_shared_device_query", return_value=_FakeQuery()):
             credentials, context = service.resolve_device_credentials("SN001", "prod", "user", "pass")
 
         self.assertEqual("SN001", credentials.sn)
         self.assertEqual("DEV001", credentials.dev_id)
         self.assertEqual("cloud-password", credentials.password)
-        self.assertEqual("", context["model"])
+        self.assertEqual("Model-SN001", context["model"])
+        self.assertEqual("Name-DEV001", context["device_name"])
 
     def test_cached_siot_credentials_recheck_console_online_state_on_relogin(self):
         query = _FakeQuery()
@@ -514,7 +518,7 @@ def emit_and_disconnect(event, **payload):
         threading.Timer(0.05, loss.set).start()
 
 with (
-    patch.object(service, "resolve_device_credentials", return_value=(None, {"is_siot": True})),
+    patch.object(service, "resolve_device_credentials", return_value=(None, {"is_siot": True, "model": "TD53E32", "device_name": "门口"})),
     patch.object(subprocess_runner, "_connect_with_protocol_fallback", return_value=(session, "tpsrtc", "")),
     patch.object(subprocess_runner, "_emit", side_effect=emit_and_disconnect),
 ):
@@ -538,7 +542,7 @@ with (
         self.assertEqual("session-closed", lines[-1])
         events = [json.loads(line) for line in lines[:-1]]
         self.assertEqual(["status", "lookup_done", "connected", "disconnected"], [event["event"] for event in events])
-        self.assertEqual("查询到SIOT设备", events[0]["message"])
+        self.assertEqual("查询到SIOT设备 [TD53E32] 门口", events[0]["message"])
         self.assertNotIn("message", events[1])
         self.assertEqual("连接已断开，请重新登录", events[-1]["message"])
 

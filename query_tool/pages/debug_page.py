@@ -2229,11 +2229,8 @@ class DebugPage(BasePage):
         self.command_type_combo.setEnabled(True)
         self.update_shortcut_controls()
         self.update_send_button()
-        success_message = self._format_connect_result_message(
-            "连接成功",
-            context.get("sn", ""),
-            model=context.get("model", ""),
-        )
+        sn = self.sn_input.text().strip()
+        success_message = f"连接成功 {sn}".rstrip()
         self.append_output(success_message)
         self._flush_pending_output()
         self.show_success(success_message)
@@ -2257,10 +2254,11 @@ class DebugPage(BasePage):
         self.show_error(failure_message)
 
     def on_disconnected(self, message):
-        disconnected_message = (
-            message if message == SESSION_DISCONNECTED_MESSAGE
-            else self._format_connect_result_message(message or "连接已断开")
-        )
+        disconnected_message = message or "连接断开"
+        if disconnected_message != SESSION_DISCONNECTED_MESSAGE:
+            sn = str(self.current_context.get("sn") or self.sn_input.text() or "").strip()
+            if sn:
+                disconnected_message += f" {sn}"
         self.connected = False
         self.connecting = False
         self.command_running = False

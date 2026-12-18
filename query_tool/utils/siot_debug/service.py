@@ -136,6 +136,12 @@ def resolve_device_credentials(sn: str, env: str, username: str, password: str) 
         or record.get("model")
         or ""
     ).strip()
+    if not model:
+        try:
+            header = query.get_device_header(real_sn) or {}
+            model = str((header.get("data") or {}).get("productName") or "").strip()
+        except Exception as exc:
+            logger.warning("查询设备型号失败 %s: %s", real_sn, exc)
     if not dev_id:
         raise RuntimeError("设备ID为空，无法获取设备密码")
 
@@ -143,9 +149,16 @@ def resolve_device_credentials(sn: str, env: str, username: str, password: str) 
     if not device_password:
         raise RuntimeError(f"未获取到设备密码：{real_sn}")
 
+    try:
+        device_name = (query.get_device_name(dev_id) or "").strip()
+    except Exception as exc:
+        logger.warning("查询设备名称失败 %s: %s", real_sn, exc)
+        device_name = ""
+
     context = {
         "sn": real_sn,
         "model": model,
+        "device_name": device_name,
         "dev_id": dev_id,
         "device_password": device_password,
         "is_siot": is_siot,
@@ -255,7 +268,7 @@ class SiotDebugWorker(QObject):
     @pyqtSlot()
     def disconnect_device(self):
         self._close_process(wait=not self._command_active)
-        self.disconnected.emit("连接已断开")
+        self.disconnected.emit("连接断开")
 
     @pyqtSlot()
     def shutdown(self):

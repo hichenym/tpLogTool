@@ -589,7 +589,13 @@ def main():
             credentials, context = resolve_device_credentials(**first_payload["lookup"])
             if context.get("is_siot") is not None:
                 device_type = "SIOT" if context["is_siot"] else "非SIOT"
-                _emit("status", message=f"查询到{device_type}设备")
+                model = context.get("model") or ""
+                parts = [f"查询到{device_type}设备"]
+                if model:
+                    parts.append(f"[{model}]")
+                if context.get("device_name"):
+                    parts.append(context["device_name"])
+                _emit("status", message=" ".join(parts))
             _emit("lookup_done")
         else:
             device = first_payload.get("device") or {}
@@ -663,7 +669,7 @@ def main():
             except Exception:
                 logging.exception("Could not close the debug session")
             if connected and not connection_lost:
-                _emit("disconnected", message="连接已断开")
+                _emit("disconnected", message="连接断开")
 
 
 if __name__ == "__main__":
