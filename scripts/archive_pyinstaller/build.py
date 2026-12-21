@@ -73,8 +73,6 @@ def build_exe():
         "--hidden-import", "onnxruntime",
         "--hidden-import", "cv2",
         "--hidden-import", "numpy",
-        "--hidden-import", "lark_oapi",
-        "--hidden-import", "lark_oapi.api.bitable.v1",
         "--hidden-import", "pkg_resources",
         "--collect-all", "ddddocr",
         "--collect-binaries", "onnxruntime",

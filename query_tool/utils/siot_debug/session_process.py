@@ -68,6 +68,9 @@ def _create_windows_job(process_handle):
 class SessionProcess:
     def __init__(self):
         self._lock = threading.Lock()
+        self._close_lock = threading.Lock()
+        self._closing = False
+        self._closed = False
         self._job = None
         self._reader = None
         self._staging = {}
@@ -106,7 +109,7 @@ class SessionProcess:
     def send(self, payload):
         data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
         with self._lock:
-            if self._stopped:
+            if self._stopped or self._closing:
                 raise RuntimeError("远程会话已停止")
             self._process.stdin.write(data)
             self._process.stdin.flush()
@@ -114,7 +117,7 @@ class SessionProcess:
     def staging_directory(self, download_root):
         root = Path(download_root).expanduser().resolve()
         with self._lock:
-            if self._stopped:
+            if self._stopped or self._closing:
                 raise RuntimeError("远程会话已停止")
             if root not in self._staging:
                 root.mkdir(parents=True, exist_ok=True)
@@ -137,39 +140,80 @@ class SessionProcess:
                     pass
             self._stopped = True
 
-    def _release_windows_job(self):
-        api, job = self._job
-        try:
-            deadline = time.monotonic() + 2
-            accounting = _JobAccounting()
-            while api.QueryInformationJobObject(job, 1, ctypes.byref(accounting), ctypes.sizeof(accounting), None):
-                if not accounting.active_processes:
-                    break
-                if time.monotonic() >= deadline:
-                    break
-                time.sleep(0.01)
-        finally:
-            api.CloseHandle(job)
-            self._job = None
+    def _release_windows_job(self, *, wait_for_exit):
+        with self._lock:
+            api, job = self._job
+            try:
+                if wait_for_exit:
+                    deadline = time.monotonic() + 2
+                    accounting = _JobAccounting()
+                    while api.QueryInformationJobObject(job, 1, ctypes.byref(accounting), ctypes.sizeof(accounting), None):
+                        if not accounting.active_processes or time.monotonic() >= deadline:
+                            break
+                        time.sleep(0.01)
+            finally:
+                if not api.CloseHandle(job):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                self._job = None
+                self._stopped = True
 
     def close(self, grace=0):
-        try:
-            if grace:
+        with self._close_lock:
+            if self._closed:
+                return
+            with self._lock:
+                self._closing = True
+            self._close_resources(grace)
+            self._closed = True
+
+    def _close_resources(self, grace):
+        errors = []
+
+        def attempt(operation, *args, **kwargs):
+            try:
+                operation(*args, **kwargs)
+            except Exception as exc:
+                errors.append(exc)
+                return False
+            return True
+
+        if grace:
+            try:
                 self._process.wait(timeout=grace)
-        except subprocess.TimeoutExpired:
-            pass
-        finally:
+            except Exception:
+                pass
+
+        try:
             self.stop()
-            self._process.wait()
-            if self._job:
-                self._release_windows_job()
-            if os.name == "nt":
-                self._process._handle.Close()
-            if self._reader is not None and self._reader is not threading.current_thread():
-                self._reader.join()
-            self._reader = None
-            self._process.stdin.close()
-            self._process.stdout.close()
-            for directory in self._staging.values():
-                directory.cleanup()
-            self._staging.clear()
+        except Exception as exc:
+            if self._job is None:
+                errors.append(exc)
+
+        if self._job is not None:
+            attempt(self._release_windows_job, wait_for_exit=self._stopped)
+        if not self._stopped:
+            attempt(self._process.kill)
+
+        attempt(self._process.stdin.close)
+        exited = attempt(self._process.wait, timeout=3)
+        if exited and os.name == "nt":
+            attempt(self._process._handle.Close)
+
+        if self._reader is not None:
+            if self._reader is threading.current_thread():
+                self._reader = None
+            else:
+                attempt(self._reader.join, timeout=2)
+                if self._reader.is_alive():
+                    errors.append(TimeoutError("远程会话输出线程尚未结束"))
+                else:
+                    self._reader = None
+        if self._reader is None:
+            attempt(self._process.stdout.close)
+
+        if exited and self._job is None and self._reader is None:
+            for root, directory in list(self._staging.items()):
+                if attempt(directory.cleanup):
+                    del self._staging[root]
+        if errors:
+            raise RuntimeError(f"清理远程会话失败: {errors[0]}") from errors[0]

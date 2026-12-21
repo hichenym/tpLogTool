@@ -120,9 +120,9 @@ class BatchDownloadResultTests(unittest.TestCase):
         ), mock.patch.object(worker, "_run_command", return_value={"saved_file": "config.bin"}), mock.patch.object(
             worker, "_drain_until_disconnected"
         ):
-            result = worker._process_single_device("SN-1")
+            result = worker._process_single_device("SN-1", mock.Mock(), {})
         actions = [call.args[0]["action"] for call in process.send.call_args_list]
-        self.assertEqual(["lookup_connect", "disconnect"], actions)
+        self.assertEqual(["connect", "disconnect"], actions)
         self.assertEqual("close", process.mock_calls[-1][0])
         self.assertEqual(1, result["downloaded_file_count"])
         self.assertFalse(worker._active_processes)
@@ -137,7 +137,7 @@ class BatchDownloadResultTests(unittest.TestCase):
                 with mock.patch.object(log_page, "SessionProcess", return_value=process), mock.patch.object(
                     worker, "_wait_for_connect", side_effect=RuntimeError("connect timeout")
                 ):
-                    result = worker._process_single_device("SN-1")
+                    result = worker._process_single_device("SN-1", mock.Mock(), {})
                 self.assertEqual("失败", result["status"])
                 process.close.assert_called_once()
                 self.assertFalse(worker._active_processes)
@@ -147,13 +147,14 @@ class BatchDownloadResultTests(unittest.TestCase):
         started, release = threading.Event(), threading.Event()
         finished = threading.Event()
 
-        def operation(sn):
+        def operation(sn, credentials, context):
             started.set()
             release.wait(5)
             return {"status": "已取消"}
 
         def run():
-            worker.run()
+            with mock.patch.object(log_page, "resolve_device_credentials", return_value=(mock.Mock(), {})):
+                worker.run()
             finished.set()
 
         worker._process_single_device = operation

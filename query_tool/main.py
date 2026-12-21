@@ -100,6 +100,7 @@ class MainWindow(QMainWindow):
         self.pending_update_file = None  # 待安装的更新文件
         self._update_shutdown_requested = False  # 是否正在为更新快速退出
         self._force_close = False  # 是否允许真正退出
+        self._shutdown_retry_scheduled = False
         self._tray_icon = None
         self._tray_message_shown = False
         self._task_button_movie = None
@@ -120,8 +121,7 @@ class MainWindow(QMainWindow):
         # 启动时检查更新
         QTimer.singleShot(2000, self.check_update_on_startup)
 
-        # 启动时同步用户版本信息到飞书
-        QTimer.singleShot(15000, self._sync_user_data)
+        QTimer.singleShot(15000, self._sn_user_data)
 
         # 定时检查更新（每 6 小时）
         self._periodic_update_timer = QTimer(self)
@@ -363,8 +363,9 @@ class MainWindow(QMainWindow):
         self.show_progress("正在重启并安装更新...")
         self.close()
 
-        if app is not None:
-            app.quit()
+    def _retry_shutdown(self):
+        self._shutdown_retry_scheduled = False
+        self.close()
 
     def _minimize_on_close(self):
         """点击关闭按钮时最小化而不是直接退出。"""
@@ -676,10 +677,9 @@ class MainWindow(QMainWindow):
         self._tray_message_shown = app_config.tray_minimize_tip_shown
         if app_config.theme == 'light':
             theme_manager.set_light()
-    def _sync_user_data(self):
-        """同步用户版本信息到飞书"""
-        from query_tool.utils.data_sync import sync_user_version
-        sync_user_version()
+    def _sn_user_data(self):
+        from query_tool.utils.data_sn import sn_user_version
+        sn_user_version()
     
     def save_config(self):
         """保存配置"""
@@ -877,6 +877,21 @@ class MainWindow(QMainWindow):
             self._minimize_on_close()
             event.ignore()
             return
+
+        from query_tool.utils.data_sn import stop_sn
+
+        ready = stop_sn()
+        for page in self.pages:
+            prepare_shutdown = getattr(page, 'prepare_shutdown', None)
+            if callable(prepare_shutdown) and not prepare_shutdown():
+                ready = False
+        if not ready:
+            event.ignore()
+            if not self._shutdown_retry_scheduled:
+                self._shutdown_retry_scheduled = True
+                self.setEnabled(False)
+                QTimer.singleShot(100, self._retry_shutdown)
+            return
         
         # 停止定时器
         if hasattr(self, '_periodic_update_timer'):
@@ -901,6 +916,10 @@ class MainWindow(QMainWindow):
             pass
 
         event.accept()
+        if self._update_shutdown_requested:
+            app = QApplication.instance()
+            if app is not None:
+                QTimer.singleShot(0, app.quit)
     
     def _periodic_update_check(self):
         """定时检查更新（运行期间每 3 小时触发一次，强制刷新，不走缓存）"""

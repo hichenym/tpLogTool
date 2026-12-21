@@ -6,6 +6,7 @@ import re
 import threading
 import time
 import hashlib
+from collections import OrderedDict
 from typing import Dict, Tuple
 
 from PyQt5.QtCore import QObject, pyqtSignal, pyqtSlot
@@ -21,9 +22,27 @@ from .session import fetch_cloud_credentials
 from .session_process import SessionProcess
 
 ANSI_ESCAPE_RE = re.compile(r"\x1B\[[0-?]*[ -/]*[@-~]")
-_DEVICE_CONTEXT_CACHE = {}
+_DEVICE_CONTEXT_CACHE = OrderedDict()
 _DEVICE_CONTEXT_CACHE_LOCK = threading.RLock()
-_DEVICE_CONTEXT_CACHE_TTL_S = 5 * 60
+_DEVICE_CONTEXT_CACHE_TTL_S = 30 * 60
+_DEVICE_CONTEXT_CACHE_MAX_ENTRIES = 5000
+_DEVICE_CONTEXT_CACHE_SWEEP_INTERVAL_S = 30
+_device_context_cache_last_sweep = float("-inf")
+
+
+def _prune_expired_device_contexts(now: float) -> None:
+    global _device_context_cache_last_sweep
+
+    # 单条读取检查有效期，整表清理间隔执行，避免批量查询反复遍历缓存。
+    if now - _device_context_cache_last_sweep < _DEVICE_CONTEXT_CACHE_SWEEP_INTERVAL_S:
+        return
+    _device_context_cache_last_sweep = now
+    expired_keys = [
+        key for key, entry in _DEVICE_CONTEXT_CACHE.items()
+        if now - entry["created_at"] >= _DEVICE_CONTEXT_CACHE_TTL_S
+    ]
+    for key in expired_keys:
+        del _DEVICE_CONTEXT_CACHE[key]
 
 
 def clear_device_context_cache(env: str) -> None:
@@ -93,16 +112,17 @@ def resolve_device_credentials(sn: str, env: str, username: str, password: str) 
     """通过设备查询接口按 SN 获取设备密码，并组装调试连接所需凭据。"""
     password_digest = hashlib.sha256((password or "").encode("utf-8")).hexdigest()
     cache_key = f"{env}|{username}|{password_digest}|{sn.strip().upper()}"
-    now = time.time()
     cached_context = None
     with _DEVICE_CONTEXT_CACHE_LOCK:
+        now = time.monotonic()
+        _prune_expired_device_contexts(now)
         entry = _DEVICE_CONTEXT_CACHE.get(cache_key)
-        if (
-            entry
-            and entry["context"].get("is_siot") is not False
-            and (now - entry["created_at"]) < _DEVICE_CONTEXT_CACHE_TTL_S
-        ):
-            cached_context = dict(entry["context"])
+        if entry is not None:
+            if now - entry["created_at"] >= _DEVICE_CONTEXT_CACHE_TTL_S:
+                del _DEVICE_CONTEXT_CACHE[cache_key]
+            else:
+                _DEVICE_CONTEXT_CACHE.move_to_end(cache_key)
+                cached_context = dict(entry["context"])
 
     query = get_shared_device_query(env, username, password)
     if query.init_error:
@@ -166,12 +186,17 @@ def resolve_device_credentials(sn: str, env: str, username: str, password: str) 
         "protocol": protocol,
         "env": env,
     }
-    with _DEVICE_CONTEXT_CACHE_LOCK:
-        if is_siot is not False:
+    if is_siot is not False:
+        with _DEVICE_CONTEXT_CACHE_LOCK:
+            now = time.monotonic()
+            _prune_expired_device_contexts(now)
             _DEVICE_CONTEXT_CACHE[cache_key] = {
                 "context": {key: value for key, value in context.items() if key != "online_state"},
                 "created_at": now,
             }
+            _DEVICE_CONTEXT_CACHE.move_to_end(cache_key)
+            if len(_DEVICE_CONTEXT_CACHE) > _DEVICE_CONTEXT_CACHE_MAX_ENTRIES:
+                _DEVICE_CONTEXT_CACHE.popitem(last=False)
 
     return _credentials_from_context(context), context
 

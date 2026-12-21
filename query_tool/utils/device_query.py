@@ -6,17 +6,32 @@ import time
 import hashlib
 import base64
 import json
-import ddddocr
-from .config import config_manager
-from .session_manager import session_manager
-from .logger import logger
+from concurrent.futures import CancelledError
+from dataclasses import dataclass
 from threading import Lock
+
+import requests
+from urllib3.exceptions import InvalidHeader
+from urllib3.util.retry import Retry
+
+from .config import config_manager
+from .session_manager import ConsoleRequestTimeout, console_request_lock, session_manager, wait_for_console_retry
+from .logger import logger
 from .environment import console_host, normalize_environment
 
 
 DEVICE_LIST_PATH = '/api/seetong-device/device-basic-info/list'
 DEVICE_DETAIL_PATH = '/api/seetong-device/device-basic-info/detail'
 DEVICE_COMMAND_PATH = '/api/seetong-siot-device/console/device/operate/sendCommand'
+
+
+_RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
+_RETRYABLE_REQUEST_ERRORS = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
+
+
+@dataclass
+class _TokenRefresh:
+    error: str | None = None
 
 
 class DeviceQuery:
@@ -31,12 +46,13 @@ class DeviceQuery:
         self.refresh_token = None
         self.init_error = None  # 记录初始化错误
         self._token_lock = Lock()  # Token刷新锁
+        self._token_refresh = _TokenRefresh()
         self._dev_id_by_sn = {}
         self._sn_by_dev_id = {}
         self._siot_platform_cache = {}
         
         # 获取Session
-        self.session = session_manager.get_console_session(self.host, f'device_query_{username}')
+        self.session = session_manager.get_session((self.host.lower(), 'device_query', username), max_retries=0)
         
         try:
             if use_cache:
@@ -55,6 +71,8 @@ class DeviceQuery:
                 self.token, self.refresh_token = self._get_token()
                 if self.token is None:
                     self.init_error = "登录失败：无法获取访问令牌，请检查网络连接或账号密码"
+        except (CancelledError, ConsoleRequestTimeout):
+            raise
         except Exception as e:
             self.init_error = f"初始化失败: {str(e)}"
             logger.exception("DeviceQuery初始化失败")
@@ -97,10 +115,14 @@ class DeviceQuery:
             res = r.json()
             
             img_data = base64.b64decode(res['image'].split('base64,')[-1])
+            import ddddocr
+
             ocr = ddddocr.DdddOcr(show_ad=False)
             captcha_code = ocr.classification(img_data)
             logger.debug(f"验证码识别成功: {captcha_code}")
             return res['key'], captcha_code
+        except (CancelledError, ConsoleRequestTimeout):
+            raise
         except Exception as e:
             logger.error(f"获取验证码失败: {e}")
             raise
@@ -136,84 +158,88 @@ class DeviceQuery:
                 else:
                     last_error = f"服务器返回错误: {res.get('error_description', '未知错误')}"
                     logger.warning(f"登录失败（尝试{i+1}/{retry}）: {last_error}")
+            except (CancelledError, ConsoleRequestTimeout):
+                raise
             except Exception as e:
                 last_error = str(e)
                 logger.warning(f"登录尝试 {i+1}/{retry} 失败: {last_error}")
                 if i < retry - 1:
-                    time.sleep(2 ** i)  # 指数退避
+                    wait_for_console_retry(2 ** i)
         
         # 明确抛出异常而不是返回 None
         error_msg = f"登录失败（重试{retry}次）: {last_error}"
         logger.error(error_msg)
         raise Exception(error_msg)
 
-    def _request(self, api_path, params, retry=3):
-        """发送 API 请求，带重试机制"""
-        url = f'https://{self.host}{api_path}'
-        
-        logger.debug(f"API请求: {api_path}, 参数: {params}")
-        
-        last_error = None
-        for attempt in range(retry):
+    def _refresh_rejected_token(self, rejected_token, refresh):
+        with console_request_lock(self._token_lock):
+            if self.token != rejected_token:
+                return
+            if refresh.error is not None:
+                raise RuntimeError(refresh.error)
+            if refresh is not self._token_refresh:
+                return
+
+            logger.info(f"Token过期，重新登录: {self.username}@{self.env}")
             try:
-                headers = self._build_auth_headers()
-                r = self.session.get(url, params=params, headers=headers, verify=False, timeout=10)
-                
-                if r.status_code == 401:
-                    # Token 过期，使用锁避免并发重复刷新
-                    with self._token_lock:
-                        logger.info(f"Token过期，重新登录: {self.username}@{self.env}")
-                        self.token, self.refresh_token = self._get_token()
-                        config_manager.save_token_cache(self.env, self.username, self.token, self.refresh_token)
-                    # 刷新成功后 continue，下一次循环用新 token 重试
-                    continue
-                
-                r.raise_for_status()
-                logger.debug(f"API请求成功: {api_path}, 状态码: {r.status_code}")
-                return r.json()
-            
-            except Exception as e:
-                last_error = str(e)
-                logger.warning(f"API请求尝试 {attempt+1}/{retry} 失败: {api_path}, {last_error}")
-                if attempt < retry - 1:
-                    time.sleep(2 ** attempt)
-        
-        error_msg = f"API 请求失败（重试{retry}次）: {api_path}, {last_error}"
-        logger.error(error_msg)
-        raise Exception(error_msg)
+                self.token, self.refresh_token = self._get_token()
+            except (CancelledError, ConsoleRequestTimeout):
+                raise
+            except Exception as exc:
+                # 在途请求共享本次失败，后续新请求可以重新发起登录。
+                refresh.error = f"重新登录失败: {exc}"
+                self._token_refresh = _TokenRefresh()
+                raise RuntimeError(refresh.error) from exc
+
+            self._token_refresh = _TokenRefresh()
+            config_manager.save_token_cache(self.env, self.username, self.token, self.refresh_token)
+
+    def _request(self, api_path, params, retry=3):
+        return self._request_api(self.session.get, api_path, retry, params=params)
 
     def _request_json(self, api_path, payload, retry=3):
-        """发送 JSON POST 请求，带重试机制。"""
+        return self._request_api(self.session.post, api_path, retry, json=payload)
+
+    def _request_api(self, send, api_path, attempts, **kwargs):
         url = f'https://{self.host}{api_path}'
-
-        logger.debug(f"API请求: {api_path}, 数据: {payload}")
-
+        replayed = False
         last_error = None
-        for attempt in range(retry):
-            try:
+        for attempt in range(attempts):
+            with console_request_lock(self._token_lock):
+                refresh = self._token_refresh
                 headers = self._build_auth_headers()
-                r = self.session.post(url, json=payload, headers=headers, verify=False, timeout=10)
-
-                if r.status_code == 401:
-                    with self._token_lock:
-                        logger.info(f"Token过期，重新登录: {self.username}@{self.env}")
-                        self.token, self.refresh_token = self._get_token()
-                        config_manager.save_token_cache(self.env, self.username, self.token, self.refresh_token)
+            can_retry = attempt + 1 < attempts
+            delay = 2 ** attempt
+            try:
+                response = send(url, headers=headers, verify=False, timeout=10, **kwargs)
+            except _RETRYABLE_REQUEST_ERRORS as exc:
+                last_error = exc
+            else:
+                if response.status_code == 401 and can_retry and not replayed:
+                    self._refresh_rejected_token(headers.get("Seetong-Auth"), refresh)
+                    replayed = True
                     continue
+                try:
+                    response.raise_for_status()
+                except requests.HTTPError as exc:
+                    if response.status_code not in _RETRYABLE_HTTP_STATUS:
+                        raise
+                    last_error = exc
+                    if can_retry:
+                        try:
+                            delay = Retry().get_retry_after(response) or delay
+                        except InvalidHeader:
+                            pass
+                else:
+                    return response.json()
 
-                r.raise_for_status()
-                logger.debug(f"API请求成功: {api_path}, 状态码: {r.status_code}")
-                return r.json()
+            logger.warning(f"API请求尝试 {attempt + 1}/{attempts} 失败: {api_path}, {last_error}")
+            if can_retry:
+                wait_for_console_retry(delay)
 
-            except Exception as e:
-                last_error = str(e)
-                logger.warning(f"API请求尝试 {attempt+1}/{retry} 失败: {api_path}, {last_error}")
-                if attempt < retry - 1:
-                    time.sleep(2 ** attempt)
-
-        error_msg = f"API 请求失败（重试{retry}次）: {api_path}, {last_error}"
+        error_msg = f"API 请求失败（尝试{attempts}次）: {api_path}, {last_error}"
         logger.error(error_msg)
-        raise Exception(error_msg)
+        raise RuntimeError(error_msg) from last_error
 
     def get_device_info(self, dev_sn=None, dev_id=None):
         params = {"current": "1", "size": "10", "descs": "devId"}

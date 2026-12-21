@@ -61,25 +61,6 @@ jobs:
           
           Write-Host "Updated version.py to V$version ($buildDate)"
       
-      - name: Inject secrets
-        shell: pwsh
-        env:
-          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
-          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
-        run: |
-          $pyScript = @'
-          import os
-          f = "query_tool/utils/data_sync.py"
-          c = open(f, "r", encoding="utf-8").read()
-          ak = os.environ.get("FEISHU_APP_ID", "")
-          sk = os.environ.get("FEISHU_APP_SECRET", "")
-          c = c.replace("_AK = \"\"", f"_AK = \"{ak}\"")
-          c = c.replace("_SK = \"\"", f"_SK = \"{sk}\"")
-          open(f, "w", encoding="utf-8").write(c)
-          print(f"Secrets injected: AK={bool(ak)}, SK={bool(sk)}")
-          '@
-          $pyScript | python -
-
       - name: Build executable
         shell: pwsh
         run: |
@@ -100,8 +81,6 @@ jobs:
             --hidden-import onnxruntime `
             --hidden-import cv2 `
             --hidden-import numpy `
-            --hidden-import lark_oapi `
-            --hidden-import lark_oapi.api.bitable.v1 `
             --collect-all ddddocr `
             --collect-binaries onnxruntime `
             --collect-data onnxruntime `

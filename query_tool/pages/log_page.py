@@ -11,7 +11,7 @@ import locale
 import queue
 import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from PyQt5.QtCore import QPointF, QRectF, QSize, QThread, QTimer, Qt, QUrl, pyqtSignal
@@ -40,10 +40,12 @@ from .base_page import BasePage
 from .page_registry import register_page
 from query_tool.utils import StyleManager, config_manager, get_account_config, get_seetong_account_config
 from query_tool.utils.logger import logger
+from query_tool.utils.session_manager import console_request_budget
 from query_tool.utils.siot_debug import (
     DEFAULT_COMMAND_TIMEOUT_MS,
     SessionProcess,
-    build_lookup_payload,
+    build_connect_payload,
+    resolve_device_credentials,
     is_getsystemcfg_command,
     is_syscmd_family_command,
 )
@@ -143,6 +145,10 @@ class RichTextItemDelegate(QStyledItemDelegate):
         return "".join(lines)
 
 
+LOG_DEVICE_CONCURRENCY = 26
+DEVICE_LOOKUP_TIMEOUT_S = 45
+
+
 class BatchLogFetchThread(QThread):
     """批量拉日志线程。"""
 
@@ -160,7 +166,7 @@ class BatchLogFetchThread(QThread):
         device_password,
         seetong_username,
         seetong_password,
-        max_workers=20,
+        max_workers=LOG_DEVICE_CONCURRENCY,
         timeout_ms=DEFAULT_COMMAND_TIMEOUT_MS,
     ):
         super().__init__()
@@ -172,21 +178,15 @@ class BatchLogFetchThread(QThread):
         self.device_password = device_password
         self.seetong_username = seetong_username
         self.seetong_password = seetong_password
-        self.max_workers = max(1, int(max_workers or 20))
+        self.max_workers = max(1, int(max_workers or LOG_DEVICE_CONCURRENCY))
         self.timeout_ms = int(timeout_ms or DEFAULT_COMMAND_TIMEOUT_MS)
         self._stop_event = threading.Event()
         self._process_lock = threading.Lock()
         self._active_processes = set()
+        self._connect_slots = threading.BoundedSemaphore(min(self.max_workers, LOG_DEVICE_CONCURRENCY))
 
     def cancel(self):
         self._stop_event.set()
-        with self._process_lock:
-            processes = list(self._active_processes)
-        for process in processes:
-            try:
-                process.stop()
-            except Exception as exc:
-                logger.warning(f"终止日志连接失败: {exc}")
 
     def run(self):
         started_at = time.monotonic()
@@ -199,11 +199,33 @@ class BatchLogFetchThread(QThread):
         executor = ThreadPoolExecutor(max_workers=self.max_workers)
         pending_futures = set()
         try:
-            pending_futures = {
-                executor.submit(self._process_single_device, sn)
-                for sn in self.sn_list
-            }
-            while pending_futures and not self._stop_event.is_set():
+            remaining = iter(self.sn_list)
+            exhausted = False
+            while not self._stop_event.is_set():
+                if not exhausted and len(pending_futures) < self.max_workers:
+                    sn = next(remaining, None)
+                    if sn is not None:
+                        self._emit_device(sn, "查询设备密码中", 0, 0, [], "正在获取设备资料",
+                                          total_commands=len(self.commands))
+                        try:
+                            with console_request_budget(self._stop_event, DEVICE_LOOKUP_TIMEOUT_S):
+                                credentials, context = resolve_device_credentials(
+                                    sn, self.env, self.device_username, self.device_password
+                                )
+                        except CancelledError:
+                            self._build_cancelled_result(sn, 0, 0, 0, [])
+                            break
+                        except Exception as exc:
+                            failed_devices += 1
+                            self._emit_device(sn, "失败", 0, 1, [], str(exc), total_commands=len(self.commands))
+                            continue
+                        if self._stop_event.is_set():
+                            break
+                        pending_futures.add(executor.submit(self._process_single_device, sn, credentials, context))
+                        continue
+                    exhausted = True
+                if not pending_futures:
+                    break
                 done_futures, pending_futures = wait(
                     pending_futures,
                     timeout=0.2,
@@ -227,6 +249,10 @@ class BatchLogFetchThread(QThread):
             return
         finally:
             executor.shutdown(wait=True, cancel_futures=True)
+            with self._process_lock:
+                remaining_processes = list(self._active_processes)
+            for process in remaining_processes:
+                self._close_process(process)
 
         if self._stop_event.is_set():
             self.summary_ready.emit(
@@ -254,7 +280,7 @@ class BatchLogFetchThread(QThread):
             }
         )
 
-    def _process_single_device(self, sn: str):
+    def _process_single_device(self, sn: str, credentials, context):
         if self._stop_event.is_set():
             return {
                 "sn": sn,
@@ -277,31 +303,24 @@ class BatchLogFetchThread(QThread):
         commands = [command for command in commands if command]
         total_commands = len(commands)
 
-        self._emit_device(
-            sn,
-            "查询设备密码中",
-            success_count,
-            failed_count,
-            file_entries,
-            "正在获取设备密码",
-            total_commands=total_commands,
-            downloaded_file_count=downloaded_file_count,
-        )
+        device_type = context.get("is_siot")
+        if device_type is not None:
+            label = "SIOT" if device_type else "非SIOT"
+            connect_details.append(f"查询到{label}设备 {context.get('model', '')} {context.get('device_name', '')}".strip())
+        self._emit_device(sn, "等待连接", 0, 0, [], "\n".join(connect_details), total_commands=total_commands)
         process = None
         event_queue = None
         try:
-            process, event_queue = self._start_process(sn)
-            self._wait_for_connect(
-                event_queue,
-                status_callback=lambda text: self._on_connect_status(
-                    sn,
-                    text,
-                    connect_details,
-                    success_count,
-                    failed_count,
-                    file_entries,
-                ),
-            )
+            with self._connect_slots:
+                if self._stop_event.is_set():
+                    return self._build_cancelled_result(sn, 0, 0, 0, [])
+                process, event_queue = self._start_process(credentials)
+                self._wait_for_connect(
+                    event_queue,
+                    status_callback=lambda text: self._on_connect_status(
+                        sn, text, connect_details, success_count, failed_count, file_entries
+                    ),
+                )
             connected_ok = True
 
             for index, command in enumerate(commands, 1):
@@ -347,6 +366,7 @@ class BatchLogFetchThread(QThread):
                 except Exception as exc:
                     failed_count += 1
                     details.append(f"{command}: {exc}")
+                    connected_ok = False
                     # The helper may still be finishing this command. Do not read its
                     # eventual response as the result of another command.
                     remaining = total_commands - index
@@ -512,7 +532,7 @@ class BatchLogFetchThread(QThread):
             return command
         return f"GetSystemCfg {command}"
 
-    def _start_process(self, sn):
+    def _start_process(self, credentials):
         process = SessionProcess()
         event_queue = queue.Queue()
         try:
@@ -521,9 +541,9 @@ class BatchLogFetchThread(QThread):
                     raise RuntimeError("任务已取消")
                 self._active_processes.add(process)
             process.start_reader(self._read_process_output, event_queue)
-            process.send(build_lookup_payload(
-                sn, self.env, self.device_username, self.device_password,
-                self.seetong_username, self.seetong_password,
+            process.send(build_connect_payload(
+                device_credentials=credentials, cloud_username=self.seetong_username,
+                cloud_password=self.seetong_password,
             ))
         except Exception:
             self._close_process(process)
@@ -650,12 +670,17 @@ class BatchLogFetchThread(QThread):
             with self._process_lock:
                 self._active_processes.discard(process)
 
-    @staticmethod
-    def _get_next_event(event_queue, timeout_s: float):
-        try:
-            return event_queue.get(timeout=max(timeout_s, 0.1))
-        except queue.Empty as exc:
-            raise RuntimeError("等待设备响应超时") from exc
+    def _get_next_event(self, event_queue, timeout_s: float):
+        deadline = time.monotonic() + max(timeout_s, 0.1)
+        while not self._stop_event.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("等待设备响应超时")
+            try:
+                return event_queue.get(timeout=min(remaining, 0.2))
+            except queue.Empty:
+                continue
+        raise CancelledError()
 
     @classmethod
     def _read_process_output(cls, process, event_queue):
@@ -792,7 +817,7 @@ class BatchLogFetchThread(QThread):
 class LogPage(BasePage):
     """日志批量拉取页面。"""
 
-    MAX_WORKERS = 20
+    MAX_WORKERS = LOG_DEVICE_CONCURRENCY
     MAX_COMMANDS = 50
     RESULT_ROW_HEIGHT = 34
     RESULT_HEADERS = ("选择", "SN", "状态", "概览")
@@ -1355,22 +1380,12 @@ class LogPage(BasePage):
         self.download_path_label.setText(self.download_root)
         self.download_path_label.setToolTip(f"{self.download_root}\n双击打开目录")
 
-    def cleanup(self):
-        if self.worker_thread is not None and self.worker_thread.isRunning():
-            self.fetch_running = False
-            self.fetch_canceling = False
-            self.worker_thread.cancel()
-            self.worker_thread.wait(3000)
-
-    def fast_cleanup(self):
-        if self.worker_thread is not None and self.worker_thread.isRunning():
-            try:
-                self.fetch_running = False
-                self.fetch_canceling = True
-                self.worker_thread.cancel()
-                self.worker_thread.wait(500)
-            except Exception:
-                pass
+    def prepare_shutdown(self) -> bool:
+        if self.worker_thread is None or not self.worker_thread.isRunning():
+            return True
+        self.fetch_canceling = True
+        self.worker_thread.cancel()
+        return False
 
     def _prepare_result_table(self, sn_list):
         self._row_map = {}

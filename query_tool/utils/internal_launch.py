@@ -6,7 +6,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 APP_ENTRY = PROJECT_ROOT / "run.py"
-HELPER_ENTRY = PROJECT_ROOT / "siot_helper.py"
+HELPER_ENTRY = PROJECT_ROOT / "scripts" / "siot_helper.py"
 
 
 def _is_compiled_app() -> bool:

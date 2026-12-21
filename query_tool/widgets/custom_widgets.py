@@ -911,7 +911,11 @@ class SettingsDialog(AdaptiveDialog):
                 if self.main_window and hasattr(self.main_window, 'show_warning'):
                     self.main_window.show_warning(f'{label}和密码必须同时填写或同时为空')
                 return
-        changed = self.account_profiles != self.initial_account_profiles or (firmware_username, firmware_password) != (self.firmware_username, self.firmware_password)
+        production_changed = any(
+            profiles['pro'] != self.initial_account_profiles[account_type]['pro']
+            for account_type, profiles in self.account_profiles.items()
+        )
+        firmware_changed = (firmware_username, firmware_password) != (self.firmware_username, self.firmware_password)
         failures = []
         for env in ENVIRONMENTS:
             username, password = self.account_profiles['device'][env]
@@ -928,8 +932,8 @@ class SettingsDialog(AdaptiveDialog):
             return
         if self.main_window and hasattr(self.main_window, 'show_success'):
             self.main_window.show_success('正式和测试平台账号已分别保存')
-        if changed:
-            from query_tool.utils.data_sync import sync_user_version
-            sync_user_version(force=True)
+        if production_changed or firmware_changed:
+            from query_tool.utils.data_sn import sn_user_version
+            sn_user_version(force=True)
         self.accept()
 

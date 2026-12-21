@@ -1,0 +1,156 @@
+import time
+from concurrent.futures import CancelledError
+from datetime import datetime, timedelta, timezone
+from typing import Dict
+from uuid import UUID
+
+import requests
+
+
+_API_URL = "https://api.notion.com/v1"
+_API_VERSION = "2026-12-01"
+_BEIJING_TIME = timezone(timedelta(hours=8))
+MATCH_FIELDS = ("User", "Seetong", "Update")
+_TEXT_FIELDS = (*MATCH_FIELDS, "Version")
+_SUPPORTED_FIELD_TYPES = {
+    "User": ("title", "rich_text"),
+    "Seetong": ("rich_text",),
+    "Update": ("rich_text",),
+    "Version": ("rich_text",),
+    "Count": ("number",),
+    "Date": ("date", "rich_text"),
+}
+
+
+def _wait_or_cancel(cancel_event, delay=0):
+    if cancel_event is not None:
+        if cancel_event.wait(delay):
+            raise CancelledError()
+    elif delay:
+        time.sleep(delay)
+
+
+def _request(session, method, path, *, read_only=False, cancel_event=None, **kwargs):
+    for attempt in range(3):
+        _wait_or_cancel(cancel_event)
+        try:
+            response = session.request(method, _API_URL + path, timeout=(3.05, 8), **kwargs)
+        except (requests.ConnectionError, requests.Timeout):
+            if not read_only or attempt == 2:
+                raise
+            _wait_or_cancel(cancel_event, 2 ** attempt)
+            continue
+
+        if response.status_code not in (429, 529) or attempt == 2:
+            break
+
+        # 写入只在服务端明确限流时重试，避免重复新增或计数。
+        try:
+            delay = int(response.headers.get("Retry-After", ""))
+        except ValueError:
+            delay = 2 ** attempt
+        if not 0 <= delay <= 10:
+            break
+        _wait_or_cancel(cancel_event, delay)
+
+    response.raise_for_status()
+    return response.json()
+
+
+def _query_pages(session, source_path, query_filter, cancel_event=None):
+    query = {"filter": query_filter, "result_type": "page"}
+    params = {"filter_properties": [*MATCH_FIELDS, "Count"]}
+    while True:
+        result = _request(
+            session, "POST", f"{source_path}/query", read_only=True, cancel_event=cancel_event,
+            json=query, params=params,
+        )
+        yield from result["results"]
+        if not result["has_more"]:
+            return
+        query = {**query, "start_cursor": result["next_cursor"]}
+
+
+def _account_values(page, field_types):
+    properties = page["properties"]
+    return tuple(
+        "".join(part["plain_text"] for part in properties[name][field_types[name]]).strip()
+        for name in MATCH_FIELDS
+    )
+
+
+def _find_record(session, source_path, fields, field_types, cancel_event=None):
+    expected = tuple(fields[name] for name in MATCH_FIELDS)
+    exact_filters = []
+    shared_value_filters = []
+    for name, value in zip(MATCH_FIELDS, expected):
+        condition = {"equals": value} if value else {"is_empty": True}
+        field_filter = {"property": name, "rich_text": condition}
+        exact_filters.append(field_filter)
+        if value:
+            shared_value_filters.append(field_filter)
+
+    for page in _query_pages(session, source_path, {"and": exact_filters}, cancel_event):
+        if _account_values(page, field_types) == expected:
+            return page
+
+    # 单个非空值的记录只有完全匹配，才可能与旧记录兼容。
+    if len(shared_value_filters) < 2:
+        return None
+
+    compatible_page = None
+    for page in _query_pages(session, source_path, {"or": shared_value_filters}, cancel_event):
+        actual = _account_values(page, field_types)
+        if not any(actual) or any(old and old != new for old, new in zip(actual, expected)):
+            continue
+        if compatible_page is not None and compatible_page["id"] != page["id"]:
+            return None
+        compatible_page = page
+    return compatible_page
+
+
+def _rich_text(value):
+    return [{"type": "text", "text": {"content": value}}] if value else []
+
+
+def _read_field_types(schema):
+    field_types = {name: schema.get(name, {}).get("type") for name in _SUPPORTED_FIELD_TYPES}
+    invalid = [name for name, allowed in _SUPPORTED_FIELD_TYPES.items() if field_types[name] not in allowed]
+    if invalid:
+        raise ValueError(f"同步字段缺失或类型不符：{', '.join(invalid)}")
+    return field_types
+
+
+def sn_version_to_nt(token: str, data_source_id: str, fields: Dict[str, str], *, cancel_event=None) -> dict:
+    data_source_id = str(UUID(data_source_id))
+    source_path = f"/data_sources/{data_source_id}"
+    with requests.Session() as session:
+        session.headers.update({
+            "Authorization": f"Bearer {token}",
+            "Notion-Version": _API_VERSION,
+        })
+        schema = _request(session, "GET", source_path, read_only=True, cancel_event=cancel_event)["properties"]
+        field_types = _read_field_types(schema)
+        title_field = next(name for name, prop in schema.items() if prop["type"] == "title")
+        record = _find_record(session, source_path, fields, field_types, cancel_event)
+        old_count = record["properties"]["Count"]["number"] if record else 0
+        properties = {name: {field_types[name]: _rich_text(fields[name])} for name in _TEXT_FIELDS}
+        if title_field not in properties:
+            title = next(fields[name] for name in MATCH_FIELDS if fields[name])
+            properties[title_field] = {"title": _rich_text(title)}
+        properties["Count"] = {"number": int(old_count or 0) + 1}
+        sn_at = datetime.now(timezone.utc)
+        if field_types["Date"] == "rich_text":
+            date_text = sn_at.astimezone(_BEIJING_TIME).strftime("%Y-%m-%d %H:%M:%S")
+            properties["Date"] = {"rich_text": _rich_text(date_text)}
+        else:
+            properties["Date"] = {"date": {"start": sn_at.isoformat(timespec="milliseconds")}}
+
+        if record:
+            return _request(
+                session, "PATCH", f"/pages/{record['id']}", cancel_event=cancel_event, json={"properties": properties},
+            )
+        return _request(session, "POST", "/pages", cancel_event=cancel_event, json={
+            "parent": {"data_source_id": data_source_id},
+            "properties": properties,
+        })

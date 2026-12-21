@@ -2,12 +2,83 @@
 Session管理器
 统一管理HTTP会话，复用连接，提高性能
 """
+import time
+from concurrent.futures import CancelledError
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+from urllib3.util.timeout import Timeout
 from threading import Lock
 from .environment import console_host
 from .logger import logger
+
+
+_console_request_budget = ContextVar("console_request_budget", default=None)
+
+
+class ConsoleRequestTimeout(TimeoutError):
+    pass
+
+
+@contextmanager
+def console_request_budget(cancel_event, timeout):
+    scope = _console_request_budget.set((cancel_event, time.monotonic() + timeout))
+    try:
+        check_console_request_budget()
+        yield
+        check_console_request_budget()
+    finally:
+        _console_request_budget.reset(scope)
+
+
+def check_console_request_budget():
+    budget = _console_request_budget.get()
+    if budget is None:
+        return None
+    cancel_event, deadline = budget
+    if cancel_event.is_set():
+        raise CancelledError()
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ConsoleRequestTimeout("查询设备资料超时")
+    return remaining
+
+
+def wait_for_console_retry(delay):
+    remaining = check_console_request_budget()
+    if remaining is None:
+        time.sleep(delay)
+    else:
+        cancel_event, _ = _console_request_budget.get()
+        cancel_event.wait(min(delay, remaining))
+        check_console_request_budget()
+
+
+@contextmanager
+def console_request_lock(lock):
+    remaining = check_console_request_budget()
+    if remaining is None:
+        with lock:
+            yield
+        return
+    while not lock.acquire(timeout=min(remaining, 0.2)):
+        remaining = check_console_request_budget()
+    try:
+        check_console_request_budget()
+        yield
+    finally:
+        lock.release()
+
+
+class _ConsoleRetry(Retry):
+    def increment(self, *args, **kwargs):
+        if check_console_request_budget() is not None:
+            # 设备查询层负责重试，每次都会重新计算剩余时间。
+            return Retry(total=0).increment(*args, **kwargs)
+        return super().increment(*args, **kwargs)
 
 
 class SessionManager:
@@ -48,23 +119,18 @@ class SessionManager:
             if key not in self._sessions:
                 session = requests.Session()
                 
-                # 配置重试策略
-                retry_kwargs = {
-                    "total": max_retries,
-                    "backoff_factor": 1,
-                    "status_forcelist": [429, 500, 502, 503, 504],
-                }
-                allowed_methods = ["HEAD", "GET", "PUT", "DELETE", "OPTIONS", "TRACE", "POST"]
-                try:
-                    retry_strategy = Retry(
-                        allowed_methods=allowed_methods,
-                        **retry_kwargs,
-                    )
-                except TypeError:
-                    retry_strategy = Retry(
-                        method_whitelist=allowed_methods,
-                        **retry_kwargs,
-                    )
+                retry_strategy = 0
+                if max_retries:
+                    retry_kwargs = {
+                        "total": max_retries,
+                        "backoff_factor": 1,
+                        "status_forcelist": [429, 500, 502, 503, 504],
+                    }
+                    allowed_methods = ["HEAD", "GET", "PUT", "DELETE", "OPTIONS", "TRACE", "POST"]
+                    try:
+                        retry_strategy = _ConsoleRetry(allowed_methods=allowed_methods, **retry_kwargs)
+                    except TypeError:
+                        retry_strategy = _ConsoleRetry(method_whitelist=allowed_methods, **retry_kwargs)
                 
                 # 配置适配器 - 增加连接池大小以避免连接耗尽
                 adapter = HTTPAdapter(
@@ -100,7 +166,16 @@ class SessionManager:
         def wrapper(*args, **kwargs):
             if 'timeout' not in kwargs:
                 kwargs['timeout'] = default_timeout
-            return request_func(*args, **kwargs)
+            remaining = check_console_request_budget()
+            if remaining is not None:
+                kwargs['timeout'] = Timeout(total=remaining, connect=3.05, read=8)
+            response = request_func(*args, **kwargs)
+            try:
+                check_console_request_budget()
+            except (CancelledError, ConsoleRequestTimeout):
+                response.close()
+                raise
+            return response
         return wrapper
     
     def close_session(self, key='default'):

@@ -66,24 +66,20 @@ jobs:
 
           Write-Host "Updated version.py to V$version ($buildDate)"
 
-      - name: Inject secrets
+      - name: Check optional NT SN configuration
         shell: pwsh
         env:
-          FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
-          FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
+          NT_TOKEN: ${{ secrets.NT_TOKEN }}
+          NT_DBID: ${{ secrets.NT_DBID }}
         run: |
-          $pyScript = @'
-          import os
-          f = "query_tool/utils/data_sync.py"
-          c = open(f, "r", encoding="utf-8").read()
-          ak = os.environ.get("FEISHU_APP_ID", "")
-          sk = os.environ.get("FEISHU_APP_SECRET", "")
-          c = c.replace("_AK = \"\"", f"_AK = \"{ak}\"")
-          c = c.replace("_SK = \"\"", f"_SK = \"{sk}\"")
-          open(f, "w", encoding="utf-8").write(c)
-          print(f"Secrets injected: AK={bool(ak)}, SK={bool(sk)}")
-          '@
-          $pyScript | python -
+          $hasToken = -not [string]::IsNullOrWhiteSpace($env:NT_TOKEN)
+          $hasDataSourceId = -not [string]::IsNullOrWhiteSpace($env:NT_DBID)
+          if ($hasToken -ne $hasDataSourceId) {
+              Write-Warning "Configure both NT_TOKEN and NT_DBID."
+          }
+          if ($hasDataSourceId -and -not [guid]::TryParse($env:NT_DBID, [ref]([guid]::Empty))) {
+              Write-Warning "NT_DBID must be a UUID."
+          }
 
       - name: Build with Nuitka
         shell: pwsh

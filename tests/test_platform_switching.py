@@ -203,7 +203,7 @@ class PlatformWidgetTests(unittest.TestCase):
             dialog.account_switches[account_type].click()
             dialog.account_username_inputs[account_type].setText('test-' + account_type)
             dialog.account_password_inputs[account_type].setText('test-password')
-        with mock.patch('query_tool.utils.data_sync.sync_user_version'):
+        with mock.patch('query_tool.utils.data_sn.sn_user_version'):
             dialog.on_save()
         self.assertEqual('formal-device', self.manager.load_account_config('pro').username)
         self.assertEqual('test-device', self.manager.load_account_config('test').username)
