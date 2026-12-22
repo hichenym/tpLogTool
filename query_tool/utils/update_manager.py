@@ -3,13 +3,14 @@
 统一管理更新检查、下载和安装
 """
 import json
+import threading
 from pathlib import Path
 from typing import Optional
 from PyQt5.QtCore import QObject, pyqtSignal
 
 from query_tool.utils.logger import logger
 from query_tool.utils.update_checker import UpdateChecker, VersionInfo
-from query_tool.utils.update_downloader import UpdateDownloader, UpdateInstaller
+from query_tool.utils.update_downloader import DownloadThread, UpdateDownloader, UpdateInstaller
 
 
 class UpdateManager(QObject):
@@ -19,6 +20,8 @@ class UpdateManager(QObject):
     
     # 信号
     update_available = pyqtSignal(object)  # VersionInfo
+    startup_config_ready = pyqtSignal(dict)
+    update_strategy_ready = pyqtSignal()
     download_progress = pyqtSignal(int, int)  # (已下载, 总大小)
     download_finished = pyqtSignal(bool, str)  # (是否成功, 消息/文件路径)
     
@@ -32,14 +35,39 @@ class UpdateManager(QObject):
         self.latest_version_info: Optional[VersionInfo] = None
         self.downloaded_file_path: Optional[str] = None
     
-    def check_update_async(self):
+    def read_startup_config_async(self):
+        def read_config():
+            config = self.checker.get_session_config()
+            try:
+                self.startup_config_ready.emit(config)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=read_config, daemon=True).start()
+
+    def check_update_async(self, *, force_refresh=False, config=None, strategy_only=False):
         """异步检查更新"""
+        # 定时刷新仍需获取策略，正在进行的下载继续使用原始版本信息。
+        strategy_only = strategy_only or self.downloader.is_downloading()
+
         def callback(has_update, version_info, message):
-            if has_update:
+            self.update_strategy_ready.emit()
+            if has_update and not strategy_only and not self.downloader.is_downloading():
+                # 在检查线程中校验，避免大文件哈希阻塞界面。
+                path = self.downloader.DOWNLOAD_DIR / self._package_name(version_info)
+                reusable = DownloadThread.matches_package(
+                    path, int(version_info.file_size_bytes or 0), version_info.file_hash, version_info.hash_algorithm
+                )
+                if self.downloader.is_downloading():
+                    return
                 self.latest_version_info = version_info
-                self.update_available.emit(version_info)
-        
-        self.checker.check_update_async(callback)
+                if reusable:
+                    self._on_download_finished(True, str(path))
+                else:
+                    self.update_available.emit(version_info)
+
+        check = self.checker.check_update_async_force_refresh if force_refresh else self.checker.check_update_async
+        check(callback, automatic=True, config=config)
     
     def check_update_sync(self):
         """同步检查更新"""
@@ -51,6 +79,10 @@ class UpdateManager(QObject):
         else:
             return False, None, message
     
+    @staticmethod
+    def _package_name(version_info):
+        return f"TPQueryTool_{version_info.version}.exe"
+
     def download_update(self, version_info: VersionInfo):
         """
         下载更新
@@ -64,8 +96,10 @@ class UpdateManager(QObject):
         if self.downloader.is_downloading():
             logger.warning(f"已有下载在进行中，忽略重复下载请求")
             return
+
+        self.latest_version_info = version_info
         
-        filename = f"TPQueryTool_{version_info.version}.exe"
+        filename = self._package_name(version_info)
         
         logger.info(f"开始下载更新: {filename}")
         
@@ -176,7 +210,6 @@ class UpdateManager(QObject):
             "hash_algorithm": version_info.hash_algorithm or "sha256",
             "checksum_url": version_info.checksum_url,
             "release_notes_url": version_info.release_notes_url,
-            "min_version": version_info.min_version,
             "update_strategy": version_info.update_strategy,
             "show_change": version_info.show_change,
             "changelog": version_info.changelog,

@@ -3,7 +3,6 @@
 """
 
 import logging
-import os
 import time
 from concurrent.futures import CancelledError
 from threading import Event
@@ -13,7 +12,7 @@ from PyQt5.QtCore import QThread
 from requests import HTTPError
 
 from query_tool.utils.internal_launch import _is_compiled_app
-from query_tool.utils.nt_sn import MATCH_FIELDS, sn_version_to_nt
+from query_tool.utils.nt_sn import MATCH_FIELDS, get_nt_connection, sn_version_to_nt
 
 
 _logger = logging.getLogger("QueryTool.data_sn")
@@ -86,8 +85,7 @@ class _SnThread(QThread):
 
     def run(self):
         try:
-            token = os.getenv("NT_TOKEN", "").strip()
-            data_source_id = os.getenv("NT_DBID", "").strip()
+            token, data_source_id = get_nt_connection()
             if not token and not data_source_id:
                 return
             if not token or not data_source_id:

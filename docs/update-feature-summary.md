@@ -119,7 +119,6 @@ HKEY_CURRENT_USER\Software\TPQueryTool\Update
   "download_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.1.0/TPQueryTool.exe",
   "file_size_mb": 173.06,
   "release_notes_url": "https://github.com/hichenym/tpLogTool/releases/tag/v3.1.0",
-  "min_version": "3.0.0",
   "update_strategy": "prompt",
   "show_change": true,
   "changelog": [
@@ -139,7 +138,6 @@ HKEY_CURRENT_USER\Software\TPQueryTool\Update
 | download_url | string | 下载地址（GitHub Release） |
 | file_size_mb | number | 文件大小（MB） |
 | release_notes_url | string | 发布说明链接 |
-| min_version | string | 最低兼容版本（可选） |
 | update_strategy | string | 更新策略。支持 `manual`、`prompt`、`silent`、`auto` |
 | show_change | bool | 是否在更新相关弹窗中展示变更内容区域。仅对实际出现的弹窗生效 |
 | changelog | array | 更新日志列表 |

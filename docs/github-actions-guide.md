@@ -113,7 +113,6 @@ V3.0.0 (20260224)
   "download_url": "https://github.com/用户名/仓库名/releases/download/v3.0.1/查询工具.exe",
   "file_size_mb": 168.06,
   "release_notes_url": "https://github.com/用户名/仓库名/releases/tag/v3.0.1",
-  "min_version": "3.0.0",
   "update_strategy": "prompt",
   "show_change": true,
   "changelog": [

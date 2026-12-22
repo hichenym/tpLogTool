@@ -1,12 +1,17 @@
 """
 自动更新检查模块
 """
+import re
 import requests
 import threading
+from time import monotonic
+from urllib.parse import urlsplit
 import shutil
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any
 from datetime import datetime, timedelta
+
+from .nt_sn import read_nt_update_config
 
 def _flag_is_true(value: Any, default: bool = False) -> bool:
     """Only bool True or string 'true' should be treated as enabled."""
@@ -42,7 +47,6 @@ class VersionInfo:
         self.hash_algorithm = data.get('hash_algorithm', 'sha256')
         self.checksum_url = data.get('checksum_url', '')
         self.release_notes_url = data.get('release_notes_url', '')
-        self.min_version = data.get('min_version')
         self.update_strategy = _normalize_update_strategy(
             data.get('update_strategy'),
             default='prompt',
@@ -146,7 +150,7 @@ class UpdateChecker:
         except Exception:
             return 0
     
-    def _fetch_version_info(self) -> Optional[VersionInfo]:
+    def _fetch_version_info(self, *, fresh=False) -> Optional[VersionInfo]:
         """
         从远程获取版本信息
         
@@ -157,11 +161,10 @@ class UpdateChecker:
         url = self.VERSION_URL
         
         try:
-            response = requests.get(
-                url,
-                timeout=10,
-                headers={'User-Agent': 'TPQueryTool/3.1.0'}
-            )
+            headers = {'User-Agent': 'TPQueryTool/3.1.0'}
+            if fresh:
+                headers['Cache-Control'] = 'no-cache'
+            response = requests.get(url, timeout=10, headers=headers)
             response.raise_for_status()
             
             data = response.json()
@@ -221,109 +224,115 @@ class UpdateChecker:
         except Exception:
             return None
     
-    def _check_compatibility(self, version_info: VersionInfo) -> Tuple[bool, str]:
-        """
-        检查版本兼容性
-        
-        Args:
-            version_info: 版本信息
-        
-        Returns:
-            Tuple[bool, str]: (是否兼容, 提示信息)
-        """
-        if not version_info.min_version:
-            return True, ""
-        
-        if self._compare_version(self.current_version, version_info.min_version) < 0:
-            message = (
-                f"当前版本 V{self.current_version} 无法直接升级到 V{version_info.version}\n"
-                f"需要先升级到 V{version_info.min_version} 或更高版本"
+    _session_config = None
+    _session_config_at = None
+    _config_lock = threading.Lock()
+
+    @staticmethod
+    def uses_nt_config(config):
+        return config.get('methd', '').strip().lower() == 'nt'
+
+    @staticmethod
+    def _valid_nt_release(config):
+        version = config.get('version', '').strip()
+        url = config.get('download_url', '').strip()
+        size = config.get('file_size_bytes', '').strip()
+        digest = config.get('file_hash', '').strip()
+        try:
+            parsed = urlsplit(url)
+            return bool(
+                re.fullmatch(r'[vV]?[0-9]+[.][0-9]+[.][0-9]+', version)
+                and parsed.scheme in ('http', 'https') and parsed.hostname
+                and parsed.port != 0 and not any(char.isspace() for char in url)
+                and re.fullmatch(r'[0-9]{1,20}', size) and int(size) > 0
+                and re.fullmatch(r'[a-fA-F0-9]{64}', digest)
             )
-            return False, message
-        
-        return True, ""
-    
-    def check_update(self) -> Tuple[bool, Optional[VersionInfo], str]:
-        """
-        检查更新（优先使用缓存，5小时后更新）
-        
-        Returns:
-            Tuple[bool, Optional[VersionInfo], str]:
-                - has_update: 是否有更新
-                - version_info: 版本信息（如果有更新）
-                - message: 提示信息
-        """
+        except ValueError:
+            return False
+
+    @classmethod
+    def _fallback_config(cls):
+        previous = cls._session_config or {}
+        return dict(previous) if cls.uses_nt_config(previous) else {}
+
+    @classmethod
+    def get_session_config(cls, *, refresh=False):
+        with cls._config_lock:
+            if (not refresh and cls._session_config_at is not None
+                    and monotonic() - cls._session_config_at < cls.CACHE_DURATION * 3600):
+                return dict(cls._session_config or {})
+
+            config = read_nt_update_config()
+            method = config.get('methd', '').strip().lower()
+            if method != 'vs' and not (method == 'nt' and cls._valid_nt_release(config)):
+                # A failed refresh may reuse the last good snapshot, but cannot renew its TTL.
+                return cls._fallback_config()
+            cls._session_config = dict(config)
+            cls._session_config_at = monotonic()
+            return dict(config)
+
+    @classmethod
+    def show_manual_check_button(cls, config=None):
+        if config is None:
+            # The worker publishes a complete snapshot. Never wait for network I/O on the UI thread.
+            config = cls._session_config or {}
+        if not cls.uses_nt_config(config):
+            config = cls.get_memory_cache_data()
+        return _normalize_update_strategy(config.get('update_strategy')) == 'manual'
+
+    def _get_nt_version_info(self, config, *, automatic):
+        target = config.get('version', '').strip().lower().removeprefix('v')
+        if not target or self._compare_version(target, self.current_version) <= 0:
+            return False, None, "当前已是最新版本"
+
+        strategy = _normalize_update_strategy(config.get('update_strategy'))
+        if automatic and strategy == 'manual':
+            return False, None, ""
+
+        url = config.get('download_url', '').strip()
+        digest = config.get('file_hash', '').strip().lower()
+        size_text = config.get('file_size_bytes', '').strip()
+        size = int(size_text)
+        data = dict(config, version=target, download_url=url, file_hash=digest,
+                    file_size_bytes=size, file_size_mb=round(size / (1024 ** 2), 2),
+                    update_strategy=strategy)
+        if not _flag_is_true(config.get('show_change'), default=True):
+            data['changelog'] = ''
+        version_info = VersionInfo(data)
+        return self._check_available_version(version_info)
+
+    def _check_available_version(self, version_info):
+        if self._compare_version(version_info.version, self.current_version) <= 0:
+            return False, None, "当前已是最新版本"
+        if self._is_version_skipped(version_info.version):
+            return False, None, f"版本 {version_info.version} 已被跳过"
+        return True, version_info, f"发现新版本 V{version_info.version}"
+
+    def _check_update(self, *, force_refresh, automatic, config):
         try:
-            # 优先使用缓存的版本信息
-            version_info = self._get_version_info_with_cache()
-            
-            if not version_info:
+            if config is None:
+                config = self.get_session_config(refresh=force_refresh)
+            elif self.uses_nt_config(config) and not self._valid_nt_release(config):
+                config = self._fallback_config()
+            if self.uses_nt_config(config):
+                return self._get_nt_version_info(config, automatic=automatic)
+
+            if automatic and not force_refresh and not self.should_auto_check():
                 return False, None, ""
-            
-            # 比较版本号
-            compare_result = self._compare_version(version_info.version, self.current_version)
-            
-            if compare_result <= 0:
-                return False, None, "当前已是最新版本"
-            
-            # 检查是否被用户跳过
-            if self._is_version_skipped(version_info.version):
-                return False, None, f"版本 {version_info.version} 已被跳过"
-            
-            # 检查兼容性
-            compatible, compat_message = self._check_compatibility(version_info)
-            
-            if not compatible:
-                return False, version_info, compat_message
-            
-            # 有可用更新
-            message = f"发现新版本 V{version_info.version}"
-            return True, version_info, message
-            
+            version_info = self._fetch_version_info() if force_refresh and config else self._get_version_info_with_cache()
+            if not version_info or (automatic and not self.should_auto_check(version_info)):
+                return False, None, ""
+            return self._check_available_version(version_info)
         except Exception:
             return False, None, ""
+
+    def check_update(self, *, automatic=False, config=None) -> Tuple[bool, Optional[VersionInfo], str]:
+        return self._check_update(force_refresh=False, automatic=automatic, config=config)
+
+    def check_update_force_refresh(self, *, automatic=False, config=None) -> Tuple[bool, Optional[VersionInfo], str]:
+        return self._check_update(force_refresh=True, automatic=automatic, config=config)
     
-    def check_update_force_refresh(self) -> Tuple[bool, Optional[VersionInfo], str]:
-        """
-        强制从远程检查更新（忽略缓存）
-        
-        Returns:
-            Tuple[bool, Optional[VersionInfo], str]:
-                - has_update: 是否有更新
-                - version_info: 版本信息（如果有更新）
-                - message: 提示信息
-        """
-        try:
-            # 强制从远程获取最新版本信息
-            version_info = self._fetch_version_info()
-            
-            if not version_info:
-                return False, None, ""
-            
-            # 比较版本号
-            compare_result = self._compare_version(version_info.version, self.current_version)
-            
-            if compare_result <= 0:
-                return False, None, "当前已是最新版本"
-            
-            # 检查是否被用户跳过
-            if self._is_version_skipped(version_info.version):
-                return False, None, f"版本 {version_info.version} 已被跳过"
-            
-            # 检查兼容性
-            compatible, compat_message = self._check_compatibility(version_info)
-            
-            if not compatible:
-                return False, version_info, compat_message
-            
-            # 有可用更新
-            message = f"发现新版本 V{version_info.version}"
-            return True, version_info, message
-            
-        except Exception:
-            return False, None, ""
-    
-    def check_update_async(self, callback):
+    def check_update_async(self, callback, *, automatic=False, config=None):
         """
         异步检查更新（使用缓存）
         
@@ -332,14 +341,14 @@ class UpdateChecker:
         """
         def _check():
             try:
-                callback(*self.check_update())
+                callback(*self.check_update(automatic=automatic, config=config))
             except Exception:
                 pass
         
         thread = threading.Thread(target=_check, daemon=True)
         thread.start()
     
-    def check_update_async_force_refresh(self, callback):
+    def check_update_async_force_refresh(self, callback, *, automatic=False, config=None):
         """
         异步检查更新（强制刷新，忽略缓存）
         
@@ -348,7 +357,7 @@ class UpdateChecker:
         """
         def _check():
             try:
-                callback(*self.check_update_force_refresh())
+                callback(*self.check_update_force_refresh(automatic=automatic, config=config))
             except Exception:
                 pass
         

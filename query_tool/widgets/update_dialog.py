@@ -133,7 +133,6 @@ class UpdatePromptDialog(AdaptiveDialog):
         info_layout.setSpacing(6)
         info_layout.addWidget(QLabel(f"当前版本：V{self.current_version}"))
         info_layout.addWidget(QLabel(f"最新版本：V{self.version_info.version}"))
-        info_layout.addWidget(QLabel(f"编译日期：{self._format_date(self.version_info.build_date)}"))
         info_layout.addWidget(QLabel(f"文件大小：{self.version_info.file_size_mb} MB"))
         panel_layout.addWidget(info_frame)
 
@@ -202,15 +201,6 @@ class UpdatePromptDialog(AdaptiveDialog):
         self.setFixedSize(self._dialog_size)
         self.setSizeGripEnabled(False)
     
-    def _format_date(self, date_str: str) -> str:
-        """格式化日期"""
-        try:
-            if len(date_str) == 8:
-                return f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]}"
-            return date_str
-        except:
-            return date_str
-
     def _build_subtitle_text(self) -> str:
         if self._show_change_content:
             return "检测到新版本可用，以下内容将在更新后生效。"

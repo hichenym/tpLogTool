@@ -149,7 +149,8 @@ class DownloadThread(QThread):
         except Exception as e:
             logger.warning(f"删除下载锁失败: {e}")
     
-    def _calculate_file_hash(self, file_path: str, algorithm: str = 'sha256') -> str:
+    @staticmethod
+    def _calculate_file_hash(file_path: str, algorithm: str = 'sha256') -> str:
         """
         计算文件哈希值
         
@@ -175,6 +176,17 @@ class DownloadThread(QThread):
             logger.error(f"计算文件哈希失败: {e}")
             return ""
     
+    @classmethod
+    def matches_package(cls, path, size, digest, algorithm='sha256'):
+        if not digest or size <= 0:
+            return False
+        try:
+            if not os.path.isfile(path) or os.path.getsize(path) != size:
+                return False
+        except OSError:
+            return False
+        return cls._calculate_file_hash(path, algorithm).lower() == digest.lower()
+
     def _verify_partial_file(self, temp_path: str) -> bool:
         """
         验证部分下载的文件是否有效（用于断点续传）
@@ -257,6 +269,10 @@ class DownloadThread(QThread):
             return
 
         try:
+            if self.matches_package(self.save_path, self.expected_size_bytes, self.expected_hash, self.hash_algorithm):
+                if not self._is_cancelled:
+                    self.finished.emit(True, self.save_path)
+                return
             for attempt in range(max_retries):
                 response = None
                 try:

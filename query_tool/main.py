@@ -119,7 +119,7 @@ class MainWindow(QMainWindow):
         # 监听主题切换
         theme_manager.theme_changed.connect(self._on_theme_changed)
         # 启动时检查更新
-        QTimer.singleShot(2000, self.check_update_on_startup)
+        QTimer.singleShot(5000, self.check_update_on_startup)
 
         QTimer.singleShot(15000, self._sn_user_data)
 
@@ -481,7 +481,12 @@ class MainWindow(QMainWindow):
     def on_settings_clicked(self):
         """设置按钮点击"""
         dialog = SettingsDialog(self)
-        dialog.exec_()
+        signal = self._get_update_manager().update_strategy_ready
+        signal.connect(dialog.refresh_update_button)
+        try:
+            dialog.exec_()
+        finally:
+            signal.disconnect(dialog.refresh_update_button)
 
     def _update_theme_btn_icon(self):
         """更新主题切换按钮图标/文字"""
@@ -767,7 +772,6 @@ class MainWindow(QMainWindow):
             "hash_algorithm": cached_info.hash_algorithm,
             "checksum_url": cached_info.checksum_url,
             "release_notes_url": cached_info.release_notes_url,
-            "min_version": cached_info.min_version,
             "update_strategy": cached_info.update_strategy,
             "show_change": cached_info.show_change,
             "changelog": cached_info.changelog,
@@ -922,70 +926,63 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(0, app.quit)
     
     def _periodic_update_check(self):
-        """定时检查更新（运行期间每 3 小时触发一次，强制刷新，不走缓存）"""
+        """定时检查更新，强制刷新远端版本清单。"""
         try:
-            if not hasattr(self, 'update_manager') or self.update_manager is None:
-                return
-            
-            if not self.update_manager.should_auto_check():
-                return
-            
-            def callback(has_update, version_info, message):
-                if has_update:
-                    self.update_manager.latest_version_info = version_info
-                    self.update_manager.update_available.emit(version_info)
-            
-            self.update_manager.checker.check_update_async_force_refresh(callback)
-            
+            if self.update_manager is not None and not self._force_close:
+                self.update_manager.check_update_async(force_refresh=True)
         except Exception:
             pass
+
+    def _get_update_manager(self):
+        if self.update_manager is None:
+            from query_tool.utils.update_manager import UpdateManager
+            from query_tool.version import get_short_version
+
+            current_version = get_short_version().replace('V', '')
+            self.update_manager = UpdateManager(current_version, self)
+            self.update_manager.startup_config_ready.connect(self._on_startup_update_config)
+            self.update_manager.update_available.connect(self.on_update_available)
+            self.update_manager.download_progress.connect(self.on_download_progress)
+            self.update_manager.download_finished.connect(self.on_download_finished)
+        return self.update_manager
 
     def check_update_on_startup(self):
         """启动时检查更新"""
         try:
-            from query_tool.utils.update_manager import UpdateManager
-            from query_tool.version import get_short_version
+            if not self._force_close:
+                self._get_update_manager().read_startup_config_async()
+        except Exception:
+            pass
 
-            # 获取当前版本号（去掉 V 前缀）
-            current_version = get_short_version().replace('V', '')
-
-            # 创建更新管理器
-            self.update_manager = UpdateManager(current_version, self)
-
-            # 检查下载目录中是否有已下载的文件（用于恢复中断的更新）
-            latest_file, recovered_info = self._find_recoverable_update_package(current_version)
-            if latest_file and recovered_info:
-                self.update_manager.latest_version_info = recovered_info
-                self.update_manager.downloaded_file_path = str(latest_file)
-                self.pending_update_file = str(latest_file)
-
-                strategy = recovered_info.update_strategy
-                if strategy == 'auto':
-                    from query_tool.utils.update_downloader import UpdateInstaller
-                    if UpdateInstaller.can_apply_update():
-                        self._start_external_update_install(str(latest_file), restart=True)
-                        return
-                elif strategy in ('prompt', 'silent', 'manual'):
-                    self._show_update_complete_dialog_with_focus()
-                    return
-
-            # 检查是否应该自动检查更新
-            if not self.update_manager.should_auto_check():
+    def _on_startup_update_config(self, config):
+        try:
+            manager = self.update_manager
+            if self._force_close:
                 return
-            
-            # 连接信号
-            self.update_manager.update_available.connect(self.on_update_available)
-            self.update_manager.download_progress.connect(self.on_download_progress)
-            self.update_manager.download_finished.connect(self.on_download_finished)
-            
-            # 异步检查更新
-            self.update_manager.check_update_async()
-            
+            if not manager.downloader.is_downloading() and not manager.checker.uses_nt_config(config):
+                latest_file, recovered_info = self._find_recoverable_update_package(manager.current_version)
+                if latest_file and recovered_info:
+                    manager.latest_version_info = recovered_info
+                    manager.downloaded_file_path = str(latest_file)
+                    self.pending_update_file = str(latest_file)
+
+                    if recovered_info.update_strategy == 'auto':
+                        from query_tool.utils.update_downloader import UpdateInstaller
+                        if UpdateInstaller.can_apply_update():
+                            self._start_external_update_install(str(latest_file), restart=True)
+                            return
+                    else:
+                        manager.check_update_async(config=config, strategy_only=True)
+                        self._show_update_complete_dialog_with_focus()
+                        return
+            manager.check_update_async(config=config)
         except Exception:
             pass
     
     def on_update_available(self, version_info):
         """发现新版本"""
+        if self._force_close:
+            return
         from query_tool.utils.logger import logger
         from query_tool.version import get_short_version
         
@@ -1024,9 +1021,8 @@ class MainWindow(QMainWindow):
         logger.info(f"用户跳过版本 {version_info.version}")
 
         # 记录跳过的版本
-        if self.update_manager:
-            self.update_manager.skip_version(version_info.version)
-            self.show_info(f"已跳过版本 V{version_info.version}，下次不再提示", 3000)
+        self._get_update_manager().skip_version(version_info.version)
+        self.show_info(f"已跳过版本 V{version_info.version}，下次不再提示", 3000)
 
     @staticmethod
     def _should_show_update_progress_text(strategy: str) -> bool:
@@ -1039,7 +1035,8 @@ class MainWindow(QMainWindow):
 
         logger.info(f"开始下载更新: {version_info.version}")
 
-        strategy = self.update_manager.get_update_strategy()
+        manager = self._get_update_manager()
+        strategy = version_info.update_strategy
         logger.info(f"更新策略: {strategy}")
 
         if not self._should_show_update_progress_text(strategy):
@@ -1058,7 +1055,7 @@ class MainWindow(QMainWindow):
             self.breathing_label.setVisible(False)
         
         # 开始下载
-        self.update_manager.download_update(version_info)
+        manager.download_update(version_info)
     
     def on_download_progress(self, downloaded, total):
         """下载进度更新"""

@@ -1,14 +1,28 @@
+import json
+import os
+import subprocess
 import time
 from concurrent.futures import CancelledError
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Dict
+from urllib.parse import urlencode
 from uuid import UUID
 
 import requests
 
 
+# 本地验证时可填写默认值。每项留空时读取同名环境变量。
+_NT_DEFAULTS = {
+    "NT_TOKEN": "",
+    "NT_DBID": "",
+    "NT_CFID": "",
+}
+
 _API_URL = "https://api.notion.com/v1"
 _API_VERSION = "2026-12-01"
+_UPDATE_CONFIG_KEYS = frozenset({"methd", "version", "update_strategy", "show_change", "changelog",
+                                 "download_url", "file_size_bytes", "file_hash"})
 _BEIJING_TIME = timezone(timedelta(hours=8))
 MATCH_FIELDS = ("User", "Seetong", "Update")
 _TEXT_FIELDS = (*MATCH_FIELDS, "Version")
@@ -119,6 +133,70 @@ def _read_field_types(schema):
     if invalid:
         raise ValueError(f"同步字段缺失或类型不符：{', '.join(invalid)}")
     return field_types
+
+
+def get_nt_connection(*, config: bool = False) -> tuple[str, str]:
+    def setting(key: str) -> str:
+        return _NT_DEFAULTS[key].strip() or os.getenv(key, "").strip()
+
+    source_key = "NT_CFID" if config else "NT_DBID"
+    return setting("NT_TOKEN"), setting(source_key)
+
+
+def read_nt_update_config() -> Dict[str, str]:
+    token, source_id = get_nt_connection(config=True)
+    if not token or any(char.isspace() for char in token):
+        return {}
+
+    try:
+        source_id = str(UUID(source_id))
+    except ValueError:
+        return {}
+
+    params = urlencode({"filter_properties": ["key", "value"]}, doseq=True)
+    url = f"{_API_URL}/data_sources/{source_id}/query?{params}"
+    headers = {"Authorization": f"Bearer {token}", "Notion-Version": _API_VERSION}
+    query = {"result_type": "page", "page_size": 100}
+    try:
+        try:
+            with requests.Session() as session:
+                response = session.post(url, headers=headers, json=query, timeout=(3.05, 6))
+                response.raise_for_status()
+                result = response.json()
+        except requests.exceptions.SSLError:
+            if os.name != "nt":
+                raise
+            result = _read_nt_config_with_windows_tls(url, headers, query)
+
+        values = {}
+        if result["has_more"]:
+            return {}
+        for page in result["results"]:
+            props = page["properties"]
+            key = "".join(part["plain_text"] for part in props["key"]["rich_text"]).strip().lower()
+            if key not in _UPDATE_CONFIG_KEYS:
+                continue
+            if key in values:
+                return {}
+            values[key] = "".join(part["plain_text"] for part in props["value"]["rich_text"])
+        return values
+    except (requests.RequestException, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def _read_nt_config_with_windows_tls(url, headers, query):
+    # 系统 curl 使用 Windows TLS，凭据通过标准输入传入。
+    curl = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "curl.exe"
+    header_lines = [f"{name}: {value}" for name, value in headers.items()]
+    header_lines.append("Content-Type: application/json")
+    result = subprocess.run(
+        [str(curl), "--disable", "--fail", "--silent", "--max-time", "8", "--proto", "=https",
+         "--header", "@-", "--data", json.dumps(query), url],
+        input=("\n".join(header_lines) + "\n").encode("utf-8"),
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
+        timeout=9, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    return json.loads(result.stdout)
 
 
 def sn_version_to_nt(token: str, data_source_id: str, fields: Dict[str, str], *, cancel_event=None) -> dict:

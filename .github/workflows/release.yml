@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      is_stable: ${{ steps.version.outputs.is_stable }}
 
     steps:
       - name: Checkout code
@@ -39,6 +41,8 @@ jobs:
           echo "version=$version" >> $env:GITHUB_OUTPUT
           echo "full_version=$fullVersion" >> $env:GITHUB_OUTPUT
           echo "suffix=$suffix" >> $env:GITHUB_OUTPUT
+          $isStable = $tag -cmatch '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+          echo "is_stable=$($isStable.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
           echo "is_debug=$isDebug" >> $env:GITHUB_OUTPUT
           echo "tag=$($tag -replace 'refs/tags/', '')" >> $env:GITHUB_OUTPUT
 
@@ -244,16 +248,11 @@ jobs:
               throw "Committed version.json must deserialize to a JSON object."
           }
 
-          $manualFields = @("min_version", "update_strategy", "show_change", "analytics")
+          $manualFields = @("update_strategy", "show_change", "analytics")
           foreach ($field in $manualFields) {
               if (-not $existing.Contains($field)) {
                   throw "Committed version.json is missing required manual field: $field"
               }
-          }
-
-          $minVersion = $existing["min_version"]
-          if ([string]::IsNullOrWhiteSpace([string]$minVersion)) {
-              throw "Committed version.json field 'min_version' must be a non-empty string."
           }
 
           $allowedStrategies = @("manual", "prompt", "silent", "auto")
@@ -360,7 +359,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Commit version.json to repository
-        if: ${{ steps.version.outputs.is_debug != 'true' }}
+        if: steps.version.outputs.is_stable == 'true'
         shell: bash
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
@@ -374,3 +373,116 @@ jobs:
           git add version.json
           git commit -m "chore: update version.json for ${{ steps.version.outputs.tag }}" || echo "No changes to commit"
           git push origin main
+
+  sync-notion:
+    needs: build
+    if: needs.build.outputs.is_stable == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-notion-config
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Download published manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern version.json
+
+      - name: Sync four release values to Notion
+        uses: actions/github-script@v7
+        env:
+          NT_TOKEN: ${{ secrets.NT_TOKEN }}
+          NT_CFID: ${{ secrets.NT_CFID }}
+        with:
+          script: |
+            const fs = require('node:fs')
+            const manifest = JSON.parse(fs.readFileSync('version.json', 'utf8').replace(/^\uFEFF/, ''))
+            const { version, download_url, file_size_bytes, file_hash } = manifest
+            if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version) || process.env.GITHUB_REF_NAME !== `v${version}` ||
+                download_url !== `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/v${version}/TPQueryTool.exe` ||
+                !Number.isSafeInteger(file_size_bytes) || file_size_bytes <= 0 ||
+                !/^[a-f0-9]{64}$/i.test(file_hash)) {
+              throw new Error('Invalid release metadata in published version.json')
+            }
+            if (!process.env.NT_TOKEN) throw new Error('Missing NT_TOKEN')
+            const source = process.env.NT_CFID?.trim()
+            if (!source || !/^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(source)) {
+              throw new Error('NT_CFID must be a data source UUID')
+            }
+            const headers = {
+              Authorization: 'Bearer ' + process.env.NT_TOKEN,
+              'Notion-Version': '2026-12-01',
+              'Content-Type': 'application/json'
+            }
+            async function request(method, path, body) {
+              const endpoint = 'https://api.notion.com/v1/' + path
+              for (let attempt = 0; ; attempt++) {
+                let response
+                try {
+                  response = await fetch(endpoint, {
+                    method, headers, body: JSON.stringify(body), signal: AbortSignal.timeout(15000)
+                  })
+                  if (response.ok) return await response.json()
+                } catch (error) {
+                  if (attempt >= 3) throw error
+                }
+                const status = response?.status
+                if (attempt >= 3 || (status && !response.ok && ![408, 409, 429].includes(status) && status < 500)) {
+                  throw new Error(`Notion ${method} failed: HTTP ${status}`)
+                }
+                const retryAfter = Number(response?.headers.get('retry-after')) || 0
+                const delay = Math.min(60, Math.max(retryAfter, 2 ** attempt))
+                await new Promise(resolve => setTimeout(resolve, delay * 1000))
+              }
+            }
+            // Publish the version after its download and verification data.
+            const values = { download_url, file_size_bytes: String(file_size_bytes), file_hash, version }
+            const rows = await request('POST', 'data_sources/' + source + '/query?filter_properties=key&filter_properties=value', {
+              result_type: 'page',
+              filter: { or: Object.keys(values).map(key => ({
+                property: 'key', rich_text: { equals: key }
+              })) }
+            })
+            const pages = new Map()
+            for (const row of rows.results) {
+              const key = row.properties.key.rich_text.map(t => t.plain_text).join('')
+              if (pages.has(key) || row.properties.value.type !== 'rich_text') {
+                throw new Error('Invalid Notion config row: ' + key)
+              }
+              pages.set(key, row)
+            }
+            if (rows.has_more || !Object.keys(values).every(key => pages.has(key))) {
+              throw new Error('Expected one Notion config row per release field')
+            }
+            const previous = Object.fromEntries([...pages].map(([key, row]) => [
+              key, row.properties.value.rich_text.map(t => t.plain_text).join('')
+            ]))
+            const current = previous.version.trim().replace(/^v/i, '')
+            if (current.localeCompare(version, 'en', { numeric: true }) > 0) {
+              throw new Error('Refusing to replace a newer Notion release')
+            }
+            const changed = Object.keys(values).filter(key => key !== 'version' && previous[key] !== values[key])
+            async function write(key, content) {
+              await request('PATCH', 'pages/' + pages.get(key).id, {
+                properties: { value: { rich_text: content ? [{ text: { content } }] : [] } }
+              })
+            }
+            if (changed.length) {
+              // An empty version keeps clients on their fallback while rows are changing.
+              if (previous.version) await write('version', '')
+              const attempted = []
+              try {
+                for (const key of changed) {
+                  attempted.push(key)
+                  await write(key, values[key])
+                }
+              } catch (error) {
+                // A timeout may have committed the last PATCH. Restore it too.
+                // If rollback fails, keep version empty until a successful rerun.
+                for (const key of attempted.reverse()) await write(key, previous[key])
+                if (previous.version) await write('version', previous.version)
+                throw error
+              }
+            }
+            if (changed.length || previous.version !== version) await write('version', version)

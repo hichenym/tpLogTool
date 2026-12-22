@@ -625,7 +625,7 @@ class SettingsDialog(AdaptiveDialog):
     def create_about_tab(self):
         """创建关于/更新标签页"""
         from query_tool.version import get_short_version, get_build_date_formatted
-        from query_tool.utils.update_checker import UpdateChecker
+
 
         tab = QWidget()
         tab_layout = QVBoxLayout(tab)
@@ -654,36 +654,30 @@ class SettingsDialog(AdaptiveDialog):
 
         tab_layout.addWidget(version_group)
 
-        # 当前版本只使用进程内存缓存；没有历史缓存文件时不暴露更新入口。
-        current_version = get_short_version().replace('V', '')
-        checker = UpdateChecker(current_version)
-        cached_info = checker._load_cache()
-        update_strategy_str = cached_info.update_strategy if cached_info else 'prompt'
-        has_legacy_cache_file = UpdateChecker.LEGACY_CACHE_FILE.exists()
+        self.update_group = QGroupBox("更新检测")
+        self.update_group.setStyleSheet(StyleManager.get_GROUP_BOX())
 
-        if has_legacy_cache_file and update_strategy_str not in ('silent', 'auto'):
-            # 更新检测组
-            update_group = QGroupBox("更新检测")
-            update_group.setStyleSheet(StyleManager.get_GROUP_BOX())
+        update_layout = QVBoxLayout(self.update_group)
+        update_layout.setSpacing(12)
+        update_layout.setContentsMargins(15, 15, 15, 15)
 
-            update_layout = QVBoxLayout(update_group)
-            update_layout.setSpacing(12)
-            update_layout.setContentsMargins(15, 15, 15, 15)
+        # 检查更新按钮
+        self.check_update_btn_widget = QPushButton("检查更新")
+        self.check_update_btn_widget.setFixedSize(120, 32)
+        self.check_update_btn_widget.clicked.connect(self.on_check_update)
+        update_layout.addWidget(self.check_update_btn_widget)
 
-            # 检查更新按钮
-            self.check_update_btn_widget = QPushButton("检查更新")
-            self.check_update_btn_widget.setFixedSize(120, 32)
-            self.check_update_btn_widget.clicked.connect(self.on_check_update)
-            update_layout.addWidget(self.check_update_btn_widget)
-
-            tab_layout.addWidget(update_group)
-        else:
-            # 没有历史缓存文件或静默策略时不显示检查更新按钮。
-            self.check_update_btn_widget = None
+        tab_layout.addWidget(self.update_group)
+        self.refresh_update_button()
 
         tab_layout.addStretch()
         return tab
     
+    def refresh_update_button(self, config=None):
+        from query_tool.utils.update_checker import UpdateChecker
+
+        self.update_group.setVisible(UpdateChecker.show_manual_check_button(config))
+
     def on_version_double_click(self):
         """双击版本号切换显示详细信息"""
         self.show_detail = not self.show_detail
@@ -737,6 +731,7 @@ class SettingsDialog(AdaptiveDialog):
         """处理更新检查结果"""
         from query_tool.version import get_short_version
         try:
+            self.refresh_update_button()
             if has_update:
                 # 有新版本，显示更新提示对话框
                 current_version = get_short_version().replace('V', '')
@@ -745,10 +740,8 @@ class SettingsDialog(AdaptiveDialog):
                     if hasattr(self.main_window, 'show_update_prompt_dialog'):
                         self.main_window.show_update_prompt_dialog(version_info, current_version)
             elif message:
-                # 已是最新版本
                 if self.main_window:
-                    if hasattr(self.main_window, 'show_success'):
-                        self.main_window.show_success("已是最新版本")
+                    self.main_window.show_info(message)
         except Exception:
             pass
         finally:
