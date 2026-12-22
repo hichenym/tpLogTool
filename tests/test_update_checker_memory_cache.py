@@ -207,6 +207,72 @@ class UpdateCheckerMemoryCacheTests(unittest.TestCase):
                         self.assertEqual(UpdateChecker._session_config_at, timestamp)
             fetch.assert_not_called()
 
+    def test_configured_interval_controls_both_caches(self):
+        checker = UpdateChecker("3.8.9")
+        with (
+            patch.object(update_checker_module, "monotonic", return_value=0) as clock,
+            patch.object(update_checker_module, "read_nt_update_config") as read,
+        ):
+            for method in ("nt", "vs"):
+                with self.subTest(method=method):
+                    clock.return_value = 0
+                    read.reset_mock()
+                    read.return_value = dict(self.release, methd=method, check_interval=" 0.5 ")
+                    UpdateChecker.get_session_config(refresh=True)
+                    checker._save_cache({"version": "3.8.10"})
+                    clock.return_value = 1799
+                    UpdateChecker.get_session_config()
+                    self.assertIsNotNone(checker._load_cache())
+                    read.assert_called_once_with()
+                    clock.return_value = 1800
+                    self.assertIsNone(checker._load_cache())
+                    UpdateChecker.get_session_config()
+                    self.assertEqual(read.call_count, 2)
+
+    def test_disabled_interval_can_be_reenabled_by_manual_refresh(self):
+        with patch.object(update_checker_module, "read_nt_update_config") as read:
+            read.return_value = dict(self.release, check_interval="0")
+            UpdateChecker.get_session_config()
+            self.assertEqual(UpdateChecker.check_interval_ms(), 0)
+            read.return_value = {}
+            UpdateChecker.get_session_config(refresh=True)
+            self.assertEqual(UpdateChecker.check_interval_ms(), 0)
+            read.return_value = {"methd": "vs", "check_interval": "2"}
+            UpdateChecker.get_session_config(refresh=True)
+            self.assertEqual(UpdateChecker.check_interval_ms(), 7_200_000)
+
+    def test_failed_or_missing_interval_keeps_custom_schedule(self):
+        with patch.object(update_checker_module, "read_nt_update_config") as read:
+            for method in ("nt", "vs"):
+                for result in ({}, dict(self.release, methd=method),
+                               dict(self.release, methd=method, check_interval="bad"),
+                               dict(self.release, methd=method, check_interval="")):
+                    read.return_value = dict(self.release, methd=method, check_interval="0.5")
+                    UpdateChecker.get_session_config(refresh=True)
+                    self.assertEqual(UpdateChecker.check_interval_ms(), 1_800_000)
+                    read.return_value = result
+                    UpdateChecker.get_session_config(refresh=True)
+                    self.assertEqual(UpdateChecker.check_interval_ms(), 1_800_000)
+
+    def test_first_failed_query_defaults_to_six_hours(self):
+        UpdateChecker.get_session_config()
+        self.assertEqual(UpdateChecker.check_interval_ms(), 21_600_000)
+
+    def test_positive_intervals_under_five_minutes_use_one_minute(self):
+        for hours, expected_ms in (
+            ("0", 0), ("0.00000001", 60_000), ("0.01", 60_000),
+            ("0.05", 60_000), ("0.08333", 60_000),
+            (str(5 / 60), 300_000), ("0.1", 360_000),
+        ):
+            with self.subTest(hours=hours):
+                self.assertEqual(UpdateChecker._parse_interval_ms(hours), expected_ms)
+
+    def test_invalid_interval_uses_six_hours(self):
+        for value in (None, "", "abc", "-1", "nan", "inf", "999999999"):
+            with self.subTest(value=value):
+                UpdateChecker._session_config = {"check_interval": value}
+                self.assertEqual(UpdateChecker.check_interval_ms(), 21_600_000)
+
     def test_periodic_refresh_and_six_hour_expiry(self):
         checker = UpdateChecker("3.8.9")
         with patch.object(update_checker_module, "monotonic", return_value=0) as clock, \

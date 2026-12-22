@@ -21,7 +21,7 @@ _NT_DEFAULTS = {
 
 _API_URL = "https://api.notion.com/v1"
 _API_VERSION = "2026-12-01"
-_UPDATE_CONFIG_KEYS = frozenset({"methd", "version", "update_strategy", "show_change", "changelog",
+_UPDATE_CONFIG_KEYS = frozenset({"methd", "check_interval", "version", "update_strategy", "show_change", "changelog",
                                  "download_url", "file_size_bytes", "file_hash"})
 _BEIJING_TIME = timezone(timedelta(hours=8))
 MATCH_FIELDS = ("User", "Seetong", "Update")

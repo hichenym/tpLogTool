@@ -123,10 +123,9 @@ class MainWindow(QMainWindow):
 
         QTimer.singleShot(15000, self._sn_user_data)
 
-        # 定时检查更新（每 6 小时）
+        # 首次查询返回后按配置启动定时器。
         self._periodic_update_timer = QTimer(self)
         self._periodic_update_timer.timeout.connect(self._periodic_update_check)
-        self._periodic_update_timer.start(6 * 60 * 60 * 1000)  # 6 小时
 
         self._task_indicator_timer = QTimer(self)
         self._task_indicator_timer.timeout.connect(self.refresh_running_task_indicator)
@@ -483,6 +482,7 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(self)
         signal = self._get_update_manager().update_strategy_ready
         signal.connect(dialog.refresh_update_button)
+        dialog.update_signals.update_check_result.connect(self._apply_update_interval)
         try:
             dialog.exec_()
         finally:
@@ -925,6 +925,16 @@ class MainWindow(QMainWindow):
             if app is not None:
                 QTimer.singleShot(0, app.quit)
     
+    def _apply_update_interval(self):
+        if self._force_close:
+            return
+        interval = self.update_manager.checker.check_interval_ms()
+        timer = self._periodic_update_timer
+        if not interval:
+            timer.stop()
+        elif not timer.isActive() or timer.interval() != interval:
+            timer.start(interval)
+
     def _periodic_update_check(self):
         """定时检查更新，强制刷新远端版本清单。"""
         try:
@@ -941,6 +951,7 @@ class MainWindow(QMainWindow):
             current_version = get_short_version().replace('V', '')
             self.update_manager = UpdateManager(current_version, self)
             self.update_manager.startup_config_ready.connect(self._on_startup_update_config)
+            self.update_manager.update_strategy_ready.connect(self._apply_update_interval)
             self.update_manager.update_available.connect(self.on_update_available)
             self.update_manager.download_progress.connect(self.on_download_progress)
             self.update_manager.download_finished.connect(self.on_download_finished)
@@ -959,6 +970,7 @@ class MainWindow(QMainWindow):
             manager = self.update_manager
             if self._force_close:
                 return
+            self._apply_update_interval()
             if not manager.downloader.is_downloading() and not manager.checker.uses_nt_config(config):
                 latest_file, recovered_info = self._find_recoverable_update_package(manager.current_version)
                 if latest_file and recovered_info:

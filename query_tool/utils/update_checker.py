@@ -9,7 +9,6 @@ from urllib.parse import urlsplit
 import shutil
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any
-from datetime import datetime, timedelta
 
 from .nt_sn import read_nt_update_config
 
@@ -93,10 +92,9 @@ class UpdateChecker:
     LEGACY_CACHE_DIR = Path.home() / '.TPQueryTool' / 'update'
     LEGACY_CACHE_FILE = LEGACY_CACHE_DIR / 'version_cache.json'
     
-    # 缓存有效期（小时）
-    CACHE_DURATION = 6
+    DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000
     _memory_cache_data: Optional[Dict[str, Any]] = None
-    _memory_cache_at: Optional[datetime] = None
+    _memory_cache_at: Optional[float] = None
     _memory_cache_lock = threading.Lock()
     
     def __init__(self, current_version: str):
@@ -196,34 +194,48 @@ class UpdateChecker:
         """保存到进程内存。"""
         with self._memory_cache_lock:
             type(self)._memory_cache_data = dict(data)
-            type(self)._memory_cache_at = datetime.now()
+            type(self)._memory_cache_at = monotonic()
+
+    @staticmethod
+    def _parse_interval_ms(value):
+        """0 表示关闭定时检查，None 表示本次没有可用的间隔。"""
+        raw = str(value).strip()
+        if not re.fullmatch(r'(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)', raw):
+            return None
+        if not raw.strip('0.'):
+            return 0
+        milliseconds = float(raw) * 3_600_000
+        if milliseconds < 5 * 60_000:
+            return 60_000
+        # Qt5 定时器使用有符号 32 位毫秒数。
+        if milliseconds > 2_147_483_647:
+            return None
+        return round(milliseconds)
+
+    @classmethod
+    def check_interval_ms(cls):
+        interval = cls._parse_interval_ms((cls._session_config or {}).get('check_interval'))
+        return cls.DEFAULT_INTERVAL_MS if interval is None else interval
+
+    @classmethod
+    def _cache_valid(cls, saved_at):
+        if saved_at is None:
+            return False
+        interval = cls.check_interval_ms()
+        return interval == 0 or monotonic() - saved_at < interval / 1000
 
     @classmethod
     def get_memory_cache_data(cls) -> Dict[str, Any]:
         """返回未过期的进程内存缓存副本。"""
         with cls._memory_cache_lock:
-            if (
-                not cls._memory_cache_data
-                or not cls._memory_cache_at
-                or datetime.now() - cls._memory_cache_at > timedelta(hours=cls.CACHE_DURATION)
-            ):
+            if not cls._memory_cache_data or not cls._cache_valid(cls._memory_cache_at):
                 return {}
             return dict(cls._memory_cache_data)
-    
+
     def _load_cache(self) -> Optional[VersionInfo]:
-        """从进程内存加载有效缓存。"""
-        try:
-            with self._memory_cache_lock:
-                cache_data = type(self)._memory_cache_data
-                cached_at = type(self)._memory_cache_at
-            if not cache_data or not cached_at:
-                return None
-            if datetime.now() - cached_at > timedelta(hours=self.CACHE_DURATION):
-                return None
-            return VersionInfo(cache_data)
-        except Exception:
-            return None
-    
+        data = self.get_memory_cache_data()
+        return VersionInfo(data) if data else None
+
     _session_config = None
     _session_config_at = None
     _config_lock = threading.Lock()
@@ -258,16 +270,18 @@ class UpdateChecker:
     @classmethod
     def get_session_config(cls, *, refresh=False):
         with cls._config_lock:
-            if (not refresh and cls._session_config_at is not None
-                    and monotonic() - cls._session_config_at < cls.CACHE_DURATION * 3600):
+            if not refresh and cls._cache_valid(cls._session_config_at):
                 return dict(cls._session_config or {})
 
             config = read_nt_update_config()
             method = config.get('methd', '').strip().lower()
             if method != 'vs' and not (method == 'nt' and cls._valid_nt_release(config)):
-                # A failed refresh may reuse the last good snapshot, but cannot renew its TTL.
                 return cls._fallback_config()
-            cls._session_config = dict(config)
+            config = dict(config)
+            previous = (cls._session_config or {}).get('check_interval')
+            if cls._parse_interval_ms(config.get('check_interval')) is None and cls._parse_interval_ms(previous) is not None:
+                config['check_interval'] = previous
+            cls._session_config = config
             cls._session_config_at = monotonic()
             return dict(config)
 
