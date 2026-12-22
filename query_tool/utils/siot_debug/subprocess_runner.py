@@ -569,9 +569,10 @@ def main():
 
     try:
         _configure_runtime_logging()
-        actions = queue.SimpleQueue()
-        threading.Thread(target=_read_actions, args=(actions,), name="siot-debug-input", daemon=True).start()
-        first_line = actions.get()
+        # Windows 下阻塞读 stdin 会妨碍首次加载 NumPy 等原生库。
+        # 只读取首条请求，避免预读后续命令，连接就绪后再启动读取线程。
+        with open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as stream:
+            first_line = stream.readline()
         if not first_line:
             return 1
 
@@ -627,6 +628,8 @@ def main():
         )
         if session.connection_lost.is_set():
             raise RuntimeError(SESSION_DISCONNECTED_MESSAGE)
+        actions = queue.SimpleQueue()
+        threading.Thread(target=_read_actions, args=(actions,), name="siot-debug-input", daemon=True).start()
         connected = True
         _emit("connected", protocol=connected_protocol, fallback_from=fallback_from, context=context)
 

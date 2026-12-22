@@ -22,6 +22,7 @@ from .session import fetch_cloud_credentials
 from .session_process import SessionProcess
 
 ANSI_ESCAPE_RE = re.compile(r"\x1B\[[0-?]*[ -/]*[@-~]")
+DEVICE_LOOKUP_TIMEOUT_S = 45
 _DEVICE_CONTEXT_CACHE = OrderedDict()
 _DEVICE_CONTEXT_CACHE_LOCK = threading.RLock()
 _DEVICE_CONTEXT_CACHE_TTL_S = 30 * 60
@@ -224,6 +225,7 @@ class SiotDebugWorker(QObject):
         self._command_active = False
         self._exit_message = ""
         self._cancel_connect_event = threading.Event()
+        self._lookup_process = None
 
     @pyqtSlot(str, str, str, str, str, str)
     def connect_with_accounts(
@@ -307,7 +309,22 @@ class SiotDebugWorker(QObject):
         if process is not None:
             process.stop()
 
+    def _expire_lookup(self, process):
+        with self._process_lock:
+            if process is not self._process or process is not self._lookup_process:
+                return
+            self._lookup_process = None
+            self._exit_message = "查询设备资料超时，请检查网络后重试"
+        process.stop()
+
     def _read_process_output(self, process):
+        with self._process_lock:
+            if process is not self._process:
+                return
+            self._lookup_process = process
+        timer = threading.Timer(DEVICE_LOOKUP_TIMEOUT_S, self._expire_lookup, args=(process,))
+        timer.daemon = True
+        timer.start()
         try:
             # 获取系统默认编码，用于正确读取子进程输出
             encoding = locale.getpreferredencoding(False)
@@ -331,9 +348,11 @@ class SiotDebugWorker(QObject):
         except Exception as exc:
             logger.error(f"读取调试子进程输出失败: {exc}")
         finally:
+            timer.cancel()
             with self._process_lock:
                 if process is not self._process:
                     return
+                self._lookup_process = None
                 was_connected, message = self._connected, self._exit_message
                 self._process = None
                 self._connected = False
@@ -372,6 +391,14 @@ class SiotDebugWorker(QObject):
 
         if self._is_connect_cancelled():
             return
+
+        if event in ("lookup_done", "connected", "connect_failed"):
+            with self._process_lock:
+                if process is not self._process or self._exit_message:
+                    return True
+                self._lookup_process = None
+            if event == "lookup_done":
+                return
 
         if event == "status":
             self.status_message.emit(message)
@@ -432,6 +459,7 @@ class SiotDebugWorker(QObject):
 
     def _close_process(self, wait: bool):
         with self._process_lock:
+            self._lookup_process = None
             process, self._process = self._process, None
             was_connected, self._connected = self._connected, False
             self._command_active = False

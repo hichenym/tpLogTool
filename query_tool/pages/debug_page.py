@@ -1621,6 +1621,7 @@ class DebugPage(BasePage):
             return
 
         self.set_connecting_state(True)
+        self.append_output("开始连接...")
         self.worker.prepare_connect()
         self.request_connect.emit(
             sn,

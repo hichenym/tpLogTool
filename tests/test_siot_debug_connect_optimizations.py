@@ -294,6 +294,41 @@ class SiotDebugConnectOptimizationTests(unittest.TestCase):
                 self.assertEqual("p2p", credentials.protocol)
                 self.assertIs(online_state, context["online_state"])
 
+    def test_lookup_timeout_releases_worker_for_retry(self):
+        worker = service.SiotDebugWorker()
+        process = mock.Mock()
+        worker._process = process
+        stopped = service.threading.Event()
+        process.stop.side_effect = stopped.set
+        def read_until_stopped():
+            stopped.wait(2)
+            return b""
+
+        process.stdout.readline.side_effect = read_until_stopped
+        with mock.patch.object(service, "DEVICE_LOOKUP_TIMEOUT_S", 0.02), mock.patch.object(
+            worker.connect_failed, "emit"
+        ) as failed:
+            worker._read_process_output(process)
+        process.stop.assert_called_once_with()
+        self.assertIsNone(worker._process)
+        self.assertIn("超时", failed.call_args.args[0])
+        worker.prepare_connect()
+        with mock.patch.object(service, "SessionProcess") as new_process:
+            worker.connect_with_accounts("SN001", "pro", "user", "pass", "cloud", "pass")
+            new_process.return_value.start_reader.assert_called_once()
+
+    def test_lookup_timeout_ignores_completed_or_replaced_process(self):
+        worker = service.SiotDebugWorker()
+        old = mock.Mock()
+        current = mock.Mock()
+        worker._process = current
+        worker._lookup_process = current
+        worker._expire_lookup(old)
+        worker._handle_process_line(current, '{"event":"lookup_done"}')
+        worker._expire_lookup(current)
+        old.stop.assert_not_called()
+        current.stop.assert_not_called()
+
     def test_connect_with_accounts_moves_device_lookup_into_owned_process(self):
         worker = service.SiotDebugWorker()
         process = mock.Mock()
@@ -512,13 +547,17 @@ loss = threading.Event()
 session = SimpleNamespace(connection_lost=loss, close=lambda: print("session-closed", flush=True))
 emit = subprocess_runner._emit
 
+def lookup_before_reader(**kwargs):
+    assert not any(t.name == "siot-debug-input" for t in threading.enumerate())
+    return None, {"is_siot": True, "model": "TD53E32", "device_name": "门口"}
+
 def emit_and_disconnect(event, **payload):
     emit(event, **payload)
     if event == "connected":
         threading.Timer(0.05, loss.set).start()
 
 with (
-    patch.object(service, "resolve_device_credentials", return_value=(None, {"is_siot": True, "model": "TD53E32", "device_name": "门口"})),
+    patch.object(service, "resolve_device_credentials", side_effect=lookup_before_reader),
     patch.object(subprocess_runner, "_connect_with_protocol_fallback", return_value=(session, "tpsrtc", "")),
     patch.object(subprocess_runner, "_emit", side_effect=emit_and_disconnect),
 ):
