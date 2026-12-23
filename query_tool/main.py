@@ -121,7 +121,7 @@ class MainWindow(QMainWindow):
         # 启动时检查更新
         QTimer.singleShot(5000, self.check_update_on_startup)
 
-        QTimer.singleShot(15000, self._sn_user_data)
+        QTimer.singleShot(10000, self._sn_user_data)
 
         # 首次查询返回后按配置启动定时器。
         self._periodic_update_timer = QTimer(self)

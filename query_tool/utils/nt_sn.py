@@ -36,6 +36,10 @@ _SUPPORTED_FIELD_TYPES = {
 }
 
 
+class _NotionTransportError(requests.RequestException):
+    """A transport failure with the Notion operation attached to its message."""
+
+
 def _wait_or_cancel(cancel_event, delay=0):
     if cancel_event is not None:
         if cancel_event.wait(delay):
@@ -44,16 +48,77 @@ def _wait_or_cancel(cancel_event, delay=0):
         time.sleep(delay)
 
 
-def _request(session, method, path, *, read_only=False, cancel_event=None, **kwargs):
+def _windows_curl_request(session, method, url, *, cancel_event=None, **kwargs):
+    request = requests.Request(
+        method,
+        url,
+        headers=session.headers,
+        params=kwargs.get("params"),
+        json=kwargs.get("json"),
+    )
+    prepared = session.prepare_request(request)
+
+    def config_value(value):
+        return json.dumps(str(value), ensure_ascii=False)
+
+    config = [f"url = {config_value(prepared.url)}", f"request = {config_value(method.upper())}"]
+    for name, value in prepared.headers.items():
+        if name.lower() not in {"host", "content-length", "accept-encoding"}:
+            config.append(f"header = {config_value(f'{name}: {value}')}")
+    if prepared.body:
+        body = prepared.body.decode("utf-8") if isinstance(prepared.body, bytes) else prepared.body
+        config.append(f"data-binary = {config_value(body)}")
+
+    curl = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "curl.exe"
+    result = subprocess.run(
+        [str(curl), "--disable", "--config", "-", "--silent", "--show-error",
+         "--max-time", "20", "--proto", "=https", "--write-out", "\nHTTP_STATUS:%{http_code}"],
+        input=("\n".join(config) + "\n").encode("utf-8"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=22,
+        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if result.returncode != 0:
+        raise requests.ConnectionError("Windows curl request failed")
+
+    body, marker, status = result.stdout.rpartition(b"\nHTTP_STATUS:")
+    if not marker:
+        raise requests.RequestException("Windows curl returned no HTTP status")
+
+    response = requests.Response()
+    response.status_code = int(status)
+    response._content = body
+    response.url = prepared.url
+    response.encoding = "utf-8"
+    return response
+
+
+def _request(session, method, path, *, read_only=False, retry_safe=False, cancel_event=None, **kwargs):
+    last_error = None
     for attempt in range(3):
         _wait_or_cancel(cancel_event)
         try:
-            response = session.request(method, _API_URL + path, timeout=(3.05, 8), **kwargs)
-        except (requests.ConnectionError, requests.Timeout):
-            if not read_only or attempt == 2:
-                raise
-            _wait_or_cancel(cancel_event, 2 ** attempt)
-            continue
+            if os.name == "nt":
+                response = _windows_curl_request(
+                    session, method, _API_URL + path, cancel_event=cancel_event, **kwargs
+                )
+            else:
+                response = session.request(method, _API_URL + path, timeout=(3.05, 8), **kwargs)
+        except (requests.ConnectionError, requests.Timeout, subprocess.SubprocessError, OSError, ValueError) as exc:
+            last_error = exc
+            if not (read_only or retry_safe):
+                raise _NotionTransportError(
+                    f"Notion {method.upper()} {path} failed ({type(exc).__name__})"
+                ) from exc
+            if attempt == 2:
+                raise _NotionTransportError(
+                    f"Notion {method.upper()} {path} failed ({type(last_error).__name__})"
+                ) from last_error
+            else:
+                _wait_or_cancel(cancel_event, 2 ** attempt)
+                continue
 
         if response.status_code not in (429, 529) or attempt == 2:
             break
@@ -226,9 +291,19 @@ def sn_version_to_nt(token: str, data_source_id: str, fields: Dict[str, str], *,
 
         if record:
             return _request(
-                session, "PATCH", f"/pages/{record['id']}", cancel_event=cancel_event, json={"properties": properties},
+                session, "PATCH", f"/pages/{record['id']}", retry_safe=True,
+                cancel_event=cancel_event, json={"properties": properties},
             )
-        return _request(session, "POST", "/pages", cancel_event=cancel_event, json={
-            "parent": {"data_source_id": data_source_id},
-            "properties": properties,
-        })
+        try:
+            return _request(session, "POST", "/pages", cancel_event=cancel_event, json={
+                "parent": {"data_source_id": data_source_id},
+                "properties": properties,
+            })
+        except _NotionTransportError as create_error:
+            try:
+                created_record = _find_record(session, source_path, fields, field_types, cancel_event)
+            except Exception:
+                raise create_error
+            if created_record is not None:
+                return created_record
+            raise

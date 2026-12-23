@@ -9,7 +9,7 @@ from threading import Event
 from typing import Dict, Optional
 
 from PyQt5.QtCore import QThread
-from requests import HTTPError
+from requests import HTTPError, RequestException
 
 from query_tool.utils.internal_launch import _is_compiled_app
 from query_tool.utils.nt_sn import MATCH_FIELDS, get_nt_connection, sn_version_to_nt
@@ -99,6 +99,8 @@ class _SnThread(QThread):
                 _warn_in_development("NT 同步失败（HTTP %s）", exc.response.status_code)
             else:
                 _warn_in_development("NT 同步失败（HTTPError）")
+        except RequestException as exc:
+            _warn_in_development("NT sync request failed (%s)", str(exc) or type(exc).__name__)
         except Exception as exc:
             _warn_in_development("NT 同步失败（%s）", type(exc).__name__)
 

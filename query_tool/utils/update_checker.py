@@ -310,6 +310,11 @@ class UpdateChecker:
         data = dict(config, version=target, download_url=url, file_hash=digest,
                     file_size_bytes=size, file_size_mb=round(size / (1024 ** 2), 2),
                     update_strategy=strategy)
+        changelog = data.get('changelog')
+        if isinstance(changelog, str):
+            data['changelog'] = [
+                item.strip() for item in re.split(r'[\r\n]+|[；;]', changelog) if item.strip()
+            ]
         if not _flag_is_true(config.get('show_change'), default=True):
             data['changelog'] = ''
         version_info = VersionInfo(data)

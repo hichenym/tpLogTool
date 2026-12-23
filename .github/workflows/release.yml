@@ -360,19 +360,34 @@ jobs:
 
       - name: Commit version.json to repository
         if: steps.version.outputs.is_stable == 'true'
-        shell: bash
+        shell: pwsh
         run: |
-          git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git config --local user.name "github-actions[bot]"
+          $manifest = Get-Content version.json -Raw -Encoding UTF8
+          $version = [version](($manifest | ConvertFrom-Json).version)
           git fetch origin main
-          git checkout main
-          git pull origin main
-          cp version.json version.json.new
-          git checkout HEAD -- version.json 2>/dev/null || true
-          cp version.json.new version.json
-          git add version.json
-          git commit -m "chore: update version.json for ${{ steps.version.outputs.tag }}" || echo "No changes to commit"
-          git push origin main
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $published = git show FETCH_HEAD:version.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $current = [version](($published -join "`n" | ConvertFrom-Json).version)
+          if ($current -gt $version) {
+              Write-Host "Skipping v$version because main already lists v$current."
+              return
+          }
+
+          git restore -- version.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git switch --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Content version.json -Value $manifest -Encoding UTF8 -NoNewline
+          git add -- version.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --cached --quiet -- version.json
+          if ($LASTEXITCODE -eq 0) { return }
+          if ($LASTEXITCODE -ne 1) { exit $LASTEXITCODE }
+          git -c 'user.email=github-actions[bot]@users.noreply.github.com' -c 'user.name=github-actions[bot]' commit -m "chore: update version.json for v$version"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git push origin HEAD:refs/heads/main
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   sync-notion:
     needs: build
@@ -389,7 +404,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern version.json
 
-      - name: Sync four release values to Notion
+      - name: Sync release config to Notion
         uses: actions/github-script@v7
         env:
           NT_TOKEN: ${{ secrets.NT_TOKEN }}
@@ -399,10 +414,17 @@ jobs:
             const fs = require('node:fs')
             const manifest = JSON.parse(fs.readFileSync('version.json', 'utf8').replace(/^\uFEFF/, ''))
             const { version, download_url, file_size_bytes, file_hash } = manifest
+            const changelogItems = typeof manifest.changelog === 'string'
+              ? manifest.changelog.split(/\r?\n/)
+              : manifest.changelog
+            if (!Array.isArray(changelogItems) || changelogItems.some(item => typeof item !== 'string')) {
+              throw new Error('Invalid changelog in published version.json')
+            }
+            const changelog = changelogItems.map(item => item.trim()).filter(Boolean).join('；')
             if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version) || process.env.GITHUB_REF_NAME !== `v${version}` ||
                 download_url !== `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/v${version}/TPQueryTool.exe` ||
                 !Number.isSafeInteger(file_size_bytes) || file_size_bytes <= 0 ||
-                !/^[a-f0-9]{64}$/i.test(file_hash)) {
+                !/^[a-f0-9]{64}$/i.test(file_hash) || typeof changelog !== 'string' || !changelog.trim()) {
               throw new Error('Invalid release metadata in published version.json')
             }
             if (!process.env.NT_TOKEN) throw new Error('Missing NT_TOKEN')
@@ -437,7 +459,7 @@ jobs:
               }
             }
             // Publish the version after its download and verification data.
-            const values = { download_url, file_size_bytes: String(file_size_bytes), file_hash, version }
+            const values = { download_url, file_size_bytes: String(file_size_bytes), file_hash, changelog, version }
             const rows = await request('POST', 'data_sources/' + source + '/query?filter_properties=key&filter_properties=value', {
               result_type: 'page',
               filter: { or: Object.keys(values).map(key => ({
@@ -459,13 +481,26 @@ jobs:
               key, row.properties.value.rich_text.map(t => t.plain_text).join('')
             ]))
             const current = previous.version.trim().replace(/^v/i, '')
+            if (previous.version.trim() && !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(current)) {
+              throw new Error('NT version must be empty or in MAJOR.MINOR.PATCH format')
+            }
             if (current.localeCompare(version, 'en', { numeric: true }) > 0) {
-              throw new Error('Refusing to replace a newer Notion release')
+              core.notice(`Skipping v${version} because NT already lists v${current}.`)
+              return
             }
             const changed = Object.keys(values).filter(key => key !== 'version' && previous[key] !== values[key])
+            function richTextChunks(content) {
+              const characters = Array.from(content)
+              const chunks = []
+              for (let offset = 0; offset < characters.length; offset += 2000) {
+                chunks.push({ text: { content: characters.slice(offset, offset + 2000).join('') } })
+              }
+              if (chunks.length > 100) throw new Error('Notion text exceeds the rich-text item limit')
+              return chunks
+            }
             async function write(key, content) {
               await request('PATCH', 'pages/' + pages.get(key).id, {
-                properties: { value: { rich_text: content ? [{ text: { content } }] : [] } }
+                properties: { value: { rich_text: richTextChunks(content) } }
               })
             }
             if (changed.length) {

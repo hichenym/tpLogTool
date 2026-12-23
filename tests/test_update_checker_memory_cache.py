@@ -178,6 +178,18 @@ class UpdateCheckerMemoryCacheTests(unittest.TestCase):
         self.assertTrue(has_update)
         self.assertEqual(("manual", False, []), (info.update_strategy, info.show_change, info.changelog))
 
+    def test_nt_changelog_splits_semicolon_and_legacy_newline_separators(self):
+        checker = UpdateChecker("3.8.8")
+        with patch.object(checker, "_is_version_skipped", return_value=False):
+            for changelog in ("修复甲；优化乙", "修复甲;优化乙", "修复甲\n优化乙"):
+                with self.subTest(changelog=changelog):
+                    has_update, info, _ = checker._get_nt_version_info(
+                        {**self.release, "changelog": changelog, "show_change": "true"},
+                        automatic=False,
+                    )
+                    self.assertTrue(has_update)
+                    self.assertEqual(["修复甲", "优化乙"], info.changelog)
+
     def test_incomplete_nt_snapshot_falls_back_to_remote_manifest(self):
         checker = UpdateChecker("3.8.8")
         manifest = VersionInfo({"version": "3.8.7", "download_url": "https://example.test/tool.exe"})
