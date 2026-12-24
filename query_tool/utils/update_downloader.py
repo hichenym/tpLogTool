@@ -2,7 +2,10 @@
 更新下载模块
 """
 import errno
+import http.client
 import os
+import socket
+import ssl
 import sys
 import shutil
 import subprocess
@@ -11,7 +14,8 @@ import hashlib
 import time
 from pathlib import Path
 from typing import Optional, Callable, Union, List, Tuple
-import requests
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPHandler, HTTPSHandler, Request, build_opener
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from query_tool.utils.logger import logger
@@ -64,6 +68,35 @@ def _is_process_active(pid: Optional[int]) -> bool:
         logger.warning(f"判断下载锁进程状态失败(pid={pid}): {e}")
         return False
     return True
+
+
+class _DownloadHTTPConnection(http.client.HTTPConnection):
+    def connect(self):
+        super().connect()
+        if self.sock is not None:
+            self.sock.settimeout(300)
+
+
+class _DownloadHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self):
+        super().connect()
+        if self.sock is not None:
+            self.sock.settimeout(300)
+
+
+class _DownloadHTTPHandler(HTTPHandler):
+    def http_open(self, request):
+        return self.do_open(_DownloadHTTPConnection, request)
+
+
+class _DownloadHTTPSHandler(HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(
+            _DownloadHTTPSConnection,
+            request,
+            context=self._context,
+            check_hostname=self._check_hostname,
+        )
 
 
 class DownloadThread(QThread):
@@ -273,6 +306,7 @@ class DownloadThread(QThread):
                 if not self._is_cancelled:
                     self.finished.emit(True, self.save_path)
                 return
+            opener = build_opener(_DownloadHTTPHandler, _DownloadHTTPSHandler)
             for attempt in range(max_retries):
                 response = None
                 try:
@@ -309,21 +343,16 @@ class DownloadThread(QThread):
                     
                     # 使用更长的超时时间
                     # connect timeout: 10秒, read timeout: 300秒(5分钟)
-                    response = requests.get(
-                        self.url,
-                        stream=True,
-                        timeout=(10, 300),
-                        headers=headers,
-                        allow_redirects=True
-                    )
+                    request = Request(self.url, headers=headers)
+                    response = opener.open(request, timeout=10)
                     
                     # 检查是否支持断点续传
                     if downloaded > 0:
-                        if response.status_code == 206:
+                        if response.status == 206:
                             # 206 Partial Content - 支持断点续传
                             logger.info("服务器支持断点续传，继续下载")
                             mode = 'ab'  # 追加模式
-                        elif response.status_code == 200:
+                        elif response.status == 200:
                             # 200 OK - 不支持断点续传，重新下载
                             logger.warning("服务器不支持断点续传，重新下载")
                             downloaded = 0
@@ -332,19 +361,17 @@ class DownloadThread(QThread):
                             if os.path.exists(temp_path):
                                 os.remove(temp_path)
                         else:
-                            response.raise_for_status()
                             mode = 'wb'
                     else:
-                        response.raise_for_status()
                         mode = 'wb'
                     
                     # 获取总大小
-                    if 'content-range' in response.headers:
+                    content_range = response.headers.get('Content-Range')
+                    if content_range:
                         # Content-Range: bytes 1000-2000/3000
-                        content_range = response.headers['content-range']
                         total_size = int(content_range.split('/')[-1])
-                    elif 'content-length' in response.headers:
-                        content_length = int(response.headers['content-length'])
+                    elif response.headers.get('Content-Length'):
+                        content_length = int(response.headers['Content-Length'])
                         total_size = downloaded + content_length
                     else:
                         total_size = downloaded
@@ -362,17 +389,20 @@ class DownloadThread(QThread):
                     
                     # 下载文件
                     with open(temp_path, mode) as f:
-                        for chunk in response.iter_content(chunk_size=8192):
+                        while True:
+                            chunk = response.read(8192)
                             if self._is_cancelled:
                                 logger.info("下载已取消")
                                 # 不删除临时文件，保留用于断点续传
                                 self.finished.emit(False, "下载已取消")
                                 return
-                            
-                            if chunk:
-                                f.write(chunk)
-                                downloaded += len(chunk)
-                                self.progress.emit(downloaded, total_size)
+
+                            if not chunk:
+                                break
+
+                            f.write(chunk)
+                            downloaded += len(chunk)
+                            self.progress.emit(downloaded, total_size)
 
                     actual_size = os.path.getsize(temp_path) if os.path.exists(temp_path) else 0
                     expected_size = self.expected_size_bytes or total_size
@@ -419,21 +449,31 @@ class DownloadThread(QThread):
                     self.finished.emit(True, self.save_path)
                     return  # 成功，退出重试循环
                     
-                except requests.exceptions.Timeout as e:
+                except (TimeoutError, socket.timeout) as e:
                     logger.error(f"下载超时 (尝试 {attempt + 1}/{max_retries}): {e}")
                     if attempt == max_retries - 1:
                         self.finished.emit(False, f"下载超时，已重试 {max_retries} 次")
                 
-                except requests.exceptions.ConnectionError as e:
+                except HTTPError as e:
+                    logger.error(f"HTTP 错误: {e}")
+                    self.finished.emit(False, f"下载失败: {e}")
+                    return
+
+                except URLError as e:
+                    if isinstance(e.reason, (TimeoutError, socket.timeout)):
+                        logger.error(f"下载超时 (尝试 {attempt + 1}/{max_retries}): {e}")
+                        if attempt == max_retries - 1:
+                            self.finished.emit(False, f"下载超时，已重试 {max_retries} 次")
+                        continue
+
                     logger.error(f"连接失败 (尝试 {attempt + 1}/{max_retries}): {e}")
                     if attempt == max_retries - 1:
                         self.finished.emit(False, f"网络连接失败，请检查网络连接或稍后重试")
                 
-                except requests.exceptions.HTTPError as e:
-                    logger.error(f"HTTP 错误: {e}")
-                    # HTTP 错误不重试（如 404）
-                    self.finished.emit(False, f"下载失败: {e}")
-                    return
+                except (ssl.SSLError, ConnectionError) as e:
+                    logger.error(f"连接失败 (尝试 {attempt + 1}/{max_retries}): {e}")
+                    if attempt == max_retries - 1:
+                        self.finished.emit(False, "网络连接失败，请检查网络连接或稍后重试")
                 
                 except Exception as e:
                     logger.error(f"下载失败 (尝试 {attempt + 1}/{max_retries}): {e}")
