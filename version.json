@@ -1,14 +1,15 @@
-﻿{
-  "version": "3.9.1",
-  "build_date": "20261223",
-  "download_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.1/TPQueryTool.exe",
-  "file_size_mb": 140.95,
-  "file_size_bytes": 147796480,
-  "file_hash": "6c6de13c32f67107460861c1e8acec653dcc65b605e35b7830ba8e5b04092cd0",
+{
+  "version": "3.9.3",
+  "build_date": "20261224",
+  "download_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.3/TPQueryTool.exe",
+  "file_size_mb": 140.97,
+  "file_size_bytes": 147820544,
+  "file_hash": "5f0acc4712d7e1ac5ea9c52bb5840e7b31bcb235bde3b82f9d150fbf81b7f749",
   "hash_algorithm": "sha256",
-  "checksum_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.1/TPQueryTool.exe.sha256",
-  "release_notes_url": "https://github.com/hichenym/tpLogTool/releases/tag/v3.9.1",
+  "checksum_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.3/TPQueryTool.exe.sha256",
+  "release_notes_url": "https://github.com/hichenym/tpLogTool/releases/tag/v3.9.3",
   "update_strategy": "auto",
   "show_change": false,
-  "changelog": "修复超过20台以上设备批量登录时失败问题"
+  "changelog": "优化调试页窗口的日志输出行为",
+  "analytics": null
 }
