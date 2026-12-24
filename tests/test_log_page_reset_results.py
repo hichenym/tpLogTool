@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from tests.gui_module_test_helper import load_log_page
@@ -64,6 +66,11 @@ class _FakeTable:
     def clearSelection(self):
         self.selection_cleared = True
 
+    def item(self, row, column):
+        values = {(0, 1): "SN001", (0, 2): "完成"}
+        value = values.get((row, column))
+        return SimpleNamespace(text=lambda: value) if value is not None else None
+
 
 class _FakeInput:
     def __init__(self):
@@ -78,6 +85,38 @@ class _FakeInput:
 
 
 class LogPageResetResultsTests(unittest.TestCase):
+    def test_selected_successful_device_is_retryable(self):
+        page = SimpleNamespace(
+            _selected_result_rows=lambda: [0],
+            result_table=_FakeTable(row_count=1),
+        )
+
+        self.assertEqual(["SN001"], LogPage._get_selected_retryable_sns(page))
+
+    def test_execution_record_is_written_under_device_directory(self):
+        with tempfile.TemporaryDirectory() as download_root:
+            page = SimpleNamespace(download_root=download_root, _record_save_errors=0)
+            LogPage._save_execution_record(
+                page,
+                {
+                    "sn": "SN001",
+                    "status": "完成",
+                    "files": ["keylog.data"],
+                    "detail": "keylog.data: 成功",
+                },
+            )
+
+            records = list((Path(download_root) / "SN001").glob("exhistory_*.log"))
+            self.assertEqual(1, len(records))
+            self.assertRegex(
+                records[0].name,
+                r"^exhistory_\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}(?:_\d+)?\.log$",
+            )
+            record_text = records[0].read_text(encoding="utf-8")
+            self.assertIn("SN: SN001", record_text)
+            self.assertIn("keylog.data", record_text)
+            self.assertIn("执行详情:", record_text)
+
     def test_reset_result_view_clears_result_area_state(self):
         page = SimpleNamespace(
             _row_map={"SN001": 0},
@@ -128,6 +167,7 @@ class LogPageResetResultsTests(unittest.TestCase):
             result_selection_label=_FakeLabel(),
             retry_btn=_FakeButton(enabled=False),
             reset_btn=_FakeButton(enabled=False),
+            save_record_checkbox=_FakeToggle(enabled=True),
             _selected_result_rows=lambda: [],
             _get_selected_retryable_sns=lambda: [],
         )
@@ -152,6 +192,7 @@ class LogPageResetResultsTests(unittest.TestCase):
             result_corner_checkbox=_FakeToggle(enabled=False),
             retry_btn=_FakeButton(enabled=False),
             reset_btn=_FakeButton(enabled=False),
+            save_record_checkbox=_FakeToggle(enabled=True),
             command_editing=False,
             result_table=_FakeTable(row_count=1),
             _set_result_checkboxes_enabled=lambda enabled: checkbox_enabled.append(bool(enabled)),

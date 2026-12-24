@@ -227,11 +227,6 @@ jobs:
               $showChangeValue = $existing['show_change']
           }
 
-          $analyticsValue = @{}
-          if ($existing.Contains('analytics') -and $null -ne $existing['analytics']) {
-              $analyticsValue = $existing['analytics']
-          }
-
           $versionInfo = [ordered]@{
             version = $version
             build_date = $buildDate
@@ -246,11 +241,10 @@ jobs:
             update_strategy = "silent"
             show_change = $showChangeValue
             changelog = $changelogItems
-            analytics = $analyticsValue
           }
 
           foreach ($entry in $existing.GetEnumerator()) {
-              if (-not $versionInfo.Contains($entry.Key)) {
+              if ($entry.Key -ne 'analytics' -and -not $versionInfo.Contains($entry.Key)) {
                   $versionInfo[$entry.Key] = $entry.Value
               }
           }

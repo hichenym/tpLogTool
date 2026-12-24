@@ -1,4 +1,4 @@
-{
+﻿{
   "version": "3.9.1",
   "build_date": "20261223",
   "download_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.1/TPQueryTool.exe",
@@ -10,9 +10,5 @@
   "release_notes_url": "https://github.com/hichenym/tpLogTool/releases/tag/v3.9.1",
   "update_strategy": "auto",
   "show_change": false,
-  "changelog": "修复超过20台以上设备批量登录时失败问题",
-  "analytics": {
-    "doc_id": "IVx0bqWefaVflZssxeycgHvSn5J",
-    "sheet_id": "tblyZtqCQEC43Hzl"
-  }
+  "changelog": "修复超过20台以上设备批量登录时失败问题"
 }

@@ -1,6 +1,7 @@
 import importlib.util
 import sys
 import types
+from contextlib import nullcontext
 from pathlib import Path
 
 
@@ -304,6 +305,10 @@ def _install_debug_page_stubs(originals):
 
 def _install_log_page_stubs(originals):
     _install_common_utils_stubs(originals)
+
+    session_manager_stub = types.ModuleType("query_tool.utils.session_manager")
+    session_manager_stub.console_request_budget = lambda *args, **kwargs: nullcontext()
+    _swap_module("query_tool.utils.session_manager", session_manager_stub, originals)
 
     internal_launch_stub = types.ModuleType("query_tool.utils.internal_launch")
     internal_launch_stub.build_internal_command = lambda *args, **kwargs: []

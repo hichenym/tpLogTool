@@ -12,6 +12,7 @@ import queue
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, CancelledError, ThreadPoolExecutor, wait
+from datetime import datetime
 from pathlib import Path
 
 from PyQt5.QtCore import QPointF, QRectF, QSize, QThread, QTimer, Qt, QUrl, pyqtSignal
@@ -217,7 +218,16 @@ class BatchLogFetchThread(QThread):
                             break
                         except Exception as exc:
                             failed_devices += 1
-                            self._emit_device(sn, "失败", 0, 1, [], str(exc), total_commands=len(self.commands))
+                            self._emit_device(
+                                sn,
+                                "失败",
+                                0,
+                                1,
+                                [],
+                                str(exc),
+                                total_commands=len(self.commands),
+                                execution_complete=True,
+                            )
                             continue
                         if self._stop_event.is_set():
                             break
@@ -282,16 +292,7 @@ class BatchLogFetchThread(QThread):
 
     def _process_single_device(self, sn: str, credentials, context):
         if self._stop_event.is_set():
-            return {
-                "sn": sn,
-                "status": "已取消",
-                "success_count": 0,
-                "failed_count": 0,
-                "downloaded_file_count": 0,
-                "total_commands": 0,
-                "files": [],
-                "detail": "已取消",
-            }
+            return self._build_cancelled_result(sn, 0, 0, 0, [])
         success_count = 0
         failed_count = 0
         downloaded_file_count = 0
@@ -413,6 +414,7 @@ class BatchLogFetchThread(QThread):
                 "\n".join(detail_lines),
                 total_commands=total_commands,
                 downloaded_file_count=downloaded_file_count,
+                execution_complete=True,
             )
             return {
                 "sn": sn,
@@ -466,6 +468,7 @@ class BatchLogFetchThread(QThread):
             final_detail,
             total_commands=total_commands,
             downloaded_file_count=downloaded_file_count,
+            execution_complete=True,
         )
         return {
             "sn": sn,
@@ -491,7 +494,16 @@ class BatchLogFetchThread(QThread):
         self.device_updated.emit(payload)
 
     def _build_cancelled_result(self, sn, success_count, failed_count, downloaded_file_count, files):
-        self._emit_device(sn, "已取消", success_count, failed_count, files, "已取消")
+        self._emit_device(
+            sn,
+            "已取消",
+            success_count,
+            failed_count,
+            files,
+            "已取消",
+            downloaded_file_count=downloaded_file_count,
+            execution_complete=True,
+        )
         return {
             "sn": sn,
             "status": "已取消",
@@ -850,6 +862,8 @@ class LogPage(BasePage):
         self._resizing_columns = False
         self._result_checkbox_updating = False
         self._current_run_mode = "execute"
+        self._save_records_for_current_run = False
+        self._record_save_errors = 0
         self.init_ui()
         self.load_config()
 
@@ -1025,10 +1039,12 @@ class LogPage(BasePage):
         self.retry_btn.setIcon(QIcon(":/icons/common/run.png"))
         self.retry_btn.setIconSize(QSize(16, 16))
         self.retry_btn.setFixedSize(72, 28)
-        self.retry_btn.setToolTip("重试勾选的失败设备")
+        self.retry_btn.setToolTip("重试勾选的设备")
         self.retry_btn.setStyleSheet(StyleManager.get_ACTION_BUTTON())
         self.retry_btn.setEnabled(False)
         self.retry_btn.clicked.connect(self.on_retry_clicked)
+        self.save_record_checkbox = QCheckBox("保存记录")
+        self.save_record_checkbox.setToolTip("每台设备执行结束后，保存右侧执行详情到该设备的 SN 目录")
         self.reset_btn = QPushButton("重置")
         self.reset_btn.setIcon(QIcon(":/icons/common/clean.png"))
         self.reset_btn.setIconSize(QSize(16, 16))
@@ -1039,6 +1055,7 @@ class LogPage(BasePage):
         self.reset_btn.clicked.connect(self.on_reset_clicked)
         table_action_row.addWidget(self.reset_btn)
         table_action_row.addWidget(self.retry_btn)
+        table_action_row.addWidget(self.save_record_checkbox)
 
         table_layout.addLayout(table_action_row)
         table_layout.addWidget(self.result_table, 1)
@@ -1176,7 +1193,7 @@ class LogPage(BasePage):
 
         selected_sns = self._get_selected_retryable_sns()
         if not selected_sns:
-            self.show_warning("请先勾选至少一台失败设备后再重试")
+            self.show_warning("请先勾选至少一台设备后再重试")
             return
 
         self._start_execution(selected_sns, reset_table=False, run_mode="retry")
@@ -1227,6 +1244,8 @@ class LogPage(BasePage):
 
         self.save_config()
         self._current_run_mode = run_mode
+        self._save_records_for_current_run = self.save_record_checkbox.isChecked()
+        self._record_save_errors = 0
         if reset_table:
             self._prepare_result_table(sn_list)
         else:
@@ -1276,6 +1295,8 @@ class LogPage(BasePage):
             "current_command_index": int(payload.get("current_command_index") or 0),
             "current_command": str(payload.get("current_command") or ""),
         }
+        if payload.get("execution_complete") and self._save_records_for_current_run:
+            self._save_execution_record(self._device_payloads[sn])
 
         status_text = str(payload.get("status") or "")
         file_text = "\n".join(payload.get("files") or [])
@@ -1357,6 +1378,50 @@ class LogPage(BasePage):
             self.worker_thread = None
         self._apply_result_column_widths()
         self._update_result_selection_state()
+        if self._record_save_errors:
+            self.show_warning(
+                f"{self._record_save_errors} 台设备的执行记录保存失败，请检查保存目录权限",
+                5000,
+            )
+
+    def _save_execution_record(self, payload: dict):
+        sn = str(payload.get("sn") or "").strip()
+        if not sn:
+            return
+
+        sn_directory = Path(self.download_root).expanduser() / sn
+        files = list(payload.get("files") or [])
+        detail = str(payload.get("detail") or "").strip()
+        lines = [
+            f"SN: {sn}",
+            f"状态: {payload.get('status') or ''}",
+            "",
+            "文件:",
+            *(files or ["暂无文件结果"]),
+            "",
+            "执行详情:",
+            detail or "暂无执行详情",
+            "",
+        ]
+        content = "\n".join(str(line) for line in lines)
+        timestamp = datetime.now()
+
+        try:
+            sn_directory.mkdir(parents=True, exist_ok=True)
+            for suffix in range(1000):
+                suffix_text = "" if suffix == 0 else f"_{suffix:02d}"
+                filename = f"exhistory_{timestamp:%Y-%m-%d-%H-%M-%S}{suffix_text}.log"
+                path = sn_directory / filename
+                try:
+                    with path.open("x", encoding="utf-8", newline="\n") as record_file:
+                        record_file.write(content)
+                    return
+                except FileExistsError:
+                    continue
+            raise FileExistsError("too many execution records for the same timestamp")
+        except OSError as exc:
+            self._record_save_errors += 1
+            logger.warning(f"保存设备执行记录失败 {sn}: {exc}")
 
     def choose_download_directory(self):
         selected_dir = QFileDialog.getExistingDirectory(
@@ -1484,6 +1549,7 @@ class LogPage(BasePage):
         self.command_input.setEnabled(not running)
         self.sn_input.setEnabled(not running)
         self._set_result_checkboxes_enabled(not running)
+        self.save_record_checkbox.setEnabled(not running)
         has_result_rows = self._has_result_rows()
         self.result_select_all_checkbox.setEnabled(not running and has_result_rows)
         self.result_corner_checkbox.setEnabled(not running and has_result_rows)
@@ -2093,22 +2159,12 @@ class LogPage(BasePage):
                 rows.append(row)
         return rows
 
-    def _is_retryable_status(self, status: str) -> bool:
-        status = (status or "").strip()
-        if not status:
-            return False
-        if status.startswith("执行中") or status in ("等待执行", "查询设备密码中", "连接设备中", "正在注销", "已取消"):
-            return False
-        return status not in ("完成", "部分完成")
-
     def _get_selected_retryable_sns(self):
         sn_list = []
         for row in self._selected_result_rows():
-            status_item = self.result_table.item(row, 2)
             sn_item = self.result_table.item(row, 1)
-            status_text = status_item.text().strip() if status_item is not None else ""
             sn = sn_item.text().strip() if sn_item is not None else ""
-            if sn and self._is_retryable_status(status_text):
+            if sn:
                 sn_list.append(sn)
         return sn_list
 
@@ -2122,7 +2178,6 @@ class LogPage(BasePage):
         total = self.result_table.rowCount()
         selected_rows = self._selected_result_rows()
         selected_count = len(selected_rows)
-        retryable_count = len(self._get_selected_retryable_sns())
 
         self._result_checkbox_updating = True
         try:
@@ -2140,9 +2195,9 @@ class LogPage(BasePage):
         elif selected_count <= 0:
             self.result_selection_label.setText(f"已选 0 / {total}")
         else:
-            self.result_selection_label.setText(f"已选 {selected_count} / {total}，可重试 {retryable_count} 台")
+            self.result_selection_label.setText(f"已选 {selected_count} / {total}，可重试 {selected_count} 台")
 
-        self.retry_btn.setEnabled((not self.fetch_running) and retryable_count > 0)
+        self.retry_btn.setEnabled((not self.fetch_running) and selected_count > 0)
         self.reset_btn.setEnabled((not self.fetch_running) and total > 0)
 
     def _build_file_segments(self, lines):

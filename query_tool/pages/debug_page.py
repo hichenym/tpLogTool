@@ -517,7 +517,7 @@ class DebugConsoleEdit(QTextEdit):
     """支持在交互区直接输入并发送命令的控制台文本框。"""
 
     MAX_ENTRIES = 3000
-    MAX_STREAM_LOG_BLOCKS = 1000
+    MAX_STREAM_LOG_LINES = 50000
 
     command_submitted = pyqtSignal(str)
     history_prev_requested = pyqtSignal()
@@ -552,14 +552,14 @@ class DebugConsoleEdit(QTextEdit):
         self.viewport().setCursor(Qt.IBeamCursor if enabled else Qt.ArrowCursor)
         if not enabled:
             self._browse_mode = False
-        self._rebuild_document()
+        self._rebuild_document_with_scroll_restore()
 
     def set_input_locked(self, locked: bool):
         self._input_locked = locked
         if locked:
             self._browse_mode = False
         if self._input_enabled:
-            self._rebuild_document()
+            self._rebuild_document_with_scroll_restore()
 
     def set_input_locked_quietly(self, locked: bool):
         self._input_locked = locked
@@ -582,12 +582,9 @@ class DebugConsoleEdit(QTextEdit):
         visible = bool(visible)
         if self._show_timestamps == visible:
             return
-        v_scroll = self.verticalScrollBar().value()
-        h_scroll = self.horizontalScrollBar().value()
+        scroll_state = self._capture_scroll_state()
         self._show_timestamps = visible
-        self._rebuild_document()
-        self.verticalScrollBar().setValue(v_scroll)
-        self.horizontalScrollBar().setValue(h_scroll)
+        self._rebuild_document_with_scroll_restore(scroll_state=scroll_state)
 
     def append_message(self, message: str, color: str = None, label: str = ""):
         color_role = self._infer_color_role(color)
@@ -601,8 +598,8 @@ class DebugConsoleEdit(QTextEdit):
                     "label": label,
                 }
             )
-        self._trim_entries()
-        self._rebuild_document_with_scroll_restore()
+        removed_blocks = self._trim_entries()
+        self._rebuild_document_with_scroll_restore(removed_blocks)
 
     def append_command(self, command: str):
         self._entries.append(
@@ -613,8 +610,8 @@ class DebugConsoleEdit(QTextEdit):
                 "kind": "command",
             }
         )
-        self._trim_entries()
-        self._rebuild_document_with_scroll_restore()
+        removed_blocks = self._trim_entries()
+        self._rebuild_document_with_scroll_restore(removed_blocks)
 
     def commit_command_submission(self, command: str):
         """一次重绘内完成命令回显和输入锁定，减少回车时的顿感。"""
@@ -626,10 +623,10 @@ class DebugConsoleEdit(QTextEdit):
                 "kind": "command",
             }
         )
-        self._trim_entries()
+        removed_blocks = self._trim_entries()
         self._input_locked = True
         self._browse_mode = False
-        self._rebuild_document_with_scroll_restore()
+        self._rebuild_document_with_scroll_restore(removed_blocks)
 
     def commit_console_submission_live(self, command: str):
         """控制台直接回车时，原地追加命令和新提示行，避免整页重绘。"""
@@ -670,7 +667,6 @@ class DebugConsoleEdit(QTextEdit):
                 entry["timestamp"] = datetime.now()
                 entry["text"] = str(message)
                 self._rebuild_document_with_scroll_restore()
-                self.scroll_to_prompt()
                 return
 
         self._entries.append(
@@ -681,13 +677,12 @@ class DebugConsoleEdit(QTextEdit):
                 "progress_id": progress_id,
             }
         )
-        self._trim_entries()
-        self._rebuild_document_with_scroll_restore()
-        self.scroll_to_prompt()
+        removed_blocks = self._trim_entries()
+        self._rebuild_document_with_scroll_restore(removed_blocks)
 
     def refresh_content_style(self):
         if self._entries or self._input_enabled:
-            self._rebuild_document()
+            self._rebuild_document_with_scroll_restore()
 
     def current_input(self) -> str:
         plain_text = self.toPlainText()
@@ -711,6 +706,9 @@ class DebugConsoleEdit(QTextEdit):
             return
 
         if not self._input_enabled or self._input_locked:
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not self._is_scrolled_to_bottom():
+                self.scroll_to_prompt()
+                return
             if event.key() in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_PageUp, Qt.Key_PageDown):
                 super().keyPressEvent(event)
             return
@@ -727,12 +725,14 @@ class DebugConsoleEdit(QTextEdit):
             return
 
         if event.key() in (Qt.Key_Return, Qt.Key_Enter):
-            if cursor.position() < self._input_prompt_start or self._browse_mode:
-                self._browse_mode = False
-                self._move_cursor_to_end(ensure_visible=True)
+            if cursor.position() < self._input_prompt_start or self._browse_mode or not self._is_scrolled_to_bottom():
+                self.scroll_to_prompt()
                 self._show_input_cursor()
                 return
             command = self.current_input()
+            if not command.strip():
+                self.scroll_to_prompt()
+                return
             self._replace_current_input("")
             self.input_text_changed.emit("")
             self.command_submitted.emit(command)
@@ -833,18 +833,38 @@ class DebugConsoleEdit(QTextEdit):
         else:
             self._hide_input_cursor()
 
-    def _rebuild_document_with_scroll_restore(self):
+    def _capture_scroll_state(self):
+        anchor = self.cursorForPosition(QPoint(1, 1))
+        anchor_block = anchor.block()
+        return {
+            "follow_bottom": self._is_scrolled_to_bottom() and not self._browse_mode,
+            "block_number": anchor_block.blockNumber(),
+            "block_offset": anchor.position() - anchor_block.position(),
+            "anchor_y": self.cursorRect(anchor).top(),
+            "horizontal_value": self.horizontalScrollBar().value(),
+        }
+
+    def _restore_scroll_state(self, scroll_state, removed_blocks=0):
         scroll_bar = self.verticalScrollBar()
-        h_scroll_bar = self.horizontalScrollBar()
-        was_at_bottom = self._is_scrolled_to_bottom()
-        v_value = scroll_bar.value()
-        h_value = h_scroll_bar.value()
-        self._rebuild_document()
-        if was_at_bottom:
+        if scroll_state["follow_bottom"]:
             scroll_bar.setValue(scroll_bar.maximum())
         else:
-            scroll_bar.setValue(min(v_value, scroll_bar.maximum()))
-            h_scroll_bar.setValue(min(h_value, h_scroll_bar.maximum()))
+            block_number = max(0, scroll_state["block_number"] - removed_blocks)
+            block = self.document().findBlockByNumber(block_number)
+            if block.isValid():
+                block_offset = min(scroll_state["block_offset"], max(0, block.length() - 1))
+                anchor = QTextCursor(block)
+                anchor.setPosition(block.position() + block_offset)
+                scroll_bar.setValue(scroll_bar.value() + self.cursorRect(anchor).top() - scroll_state["anchor_y"])
+            self.horizontalScrollBar().setValue(
+                min(scroll_state["horizontal_value"], self.horizontalScrollBar().maximum())
+            )
+
+    def _rebuild_document_with_scroll_restore(self, removed_blocks=0, scroll_state=None):
+        if scroll_state is None:
+            scroll_state = self._capture_scroll_state()
+        self._rebuild_document()
+        self._restore_scroll_state(scroll_state, removed_blocks)
 
     def _render_entry(self, cursor: QTextCursor, entry: dict):
         timestamp_fmt = QTextCharFormat()
@@ -886,14 +906,18 @@ class DebugConsoleEdit(QTextEdit):
     def _trim_entries(self):
         overflow = len(self._entries) - self.MAX_ENTRIES
         if overflow > 0:
+            removed_blocks = sum(
+                entry.get("text", "").replace("\r\n", "\n").replace("\r", "\n").count("\n") + 1
+                for entry in self._entries[:overflow]
+            )
             del self._entries[:overflow]
+            return removed_blocks
+        return 0
 
     def append_stream_log_batch(self, message: str):
         if not message:
             return
-        v_scroll = self.verticalScrollBar().value()
-        h_scroll = self.horizontalScrollBar().value()
-        should_follow = self._is_scrolled_to_bottom() and not self._browse_mode
+        scroll_state = self._capture_scroll_state()
         current_input = self.current_input() if self._input_enabled else ""
         cursor = self.textCursor()
         cursor.movePosition(QTextCursor.End)
@@ -914,7 +938,7 @@ class DebugConsoleEdit(QTextEdit):
             cursor.insertText(line, content_fmt)
             cursor.insertBlock()
 
-        self._trim_stream_blocks()
+        removed_blocks = self._trim_stream_blocks()
         self._input_prompt_start = cursor.position()
         if self._input_enabled:
             self._render_input_prompt(cursor, current_input)
@@ -922,23 +946,20 @@ class DebugConsoleEdit(QTextEdit):
             self._input_start = self._input_prompt_start
 
         self.setTextCursor(cursor)
-        if should_follow:
-            self.scroll_to_prompt()
-        else:
-            self.verticalScrollBar().setValue(v_scroll)
-            self.horizontalScrollBar().setValue(h_scroll)
+        self._restore_scroll_state(scroll_state, removed_blocks)
 
     def _trim_stream_blocks(self):
         doc = self.document()
-        excess = doc.blockCount() - self.MAX_STREAM_LOG_BLOCKS
+        excess = doc.blockCount() - (self.MAX_STREAM_LOG_LINES + 1)
         if excess <= 0:
-            return
+            return 0
         cursor = QTextCursor(doc)
         cursor.movePosition(QTextCursor.Start)
         for _ in range(excess):
             cursor.select(QTextCursor.BlockUnderCursor)
             cursor.removeSelectedText()
             cursor.deleteChar()
+        return excess
 
     def _replace_current_input(self, text: str):
         cursor = self.textCursor()
@@ -2151,7 +2172,7 @@ class DebugPage(BasePage):
         raw_command = command if command is not None else ""
         command = self._normalize_display_command(raw_command)
         if not command and source == "console":
-            self.console_edit.append_command("")
+            self.console_edit.scroll_to_prompt()
             self.console_edit.setFocus(Qt.OtherFocusReason)
             return
 
@@ -2321,8 +2342,6 @@ class DebugPage(BasePage):
                 self.update_send_button()
             if self.last_command_source in ("console", "auto"):
                 self.console_edit.setFocus(Qt.OtherFocusReason)
-                if not self._stream_log_active:
-                    self.console_edit.scroll_to_prompt()
             else:
                 self.command_input.setFocus(Qt.OtherFocusReason)
 
@@ -2453,11 +2472,8 @@ class DebugPage(BasePage):
         self._output_flush_timer.stop()
         for text, color in pending:
             self.console_edit.append_message(text, color=color)
-        if self._stream_log_active:
-            if should_follow:
-                self.console_edit.scroll_to_prompt()
-            return
-        self.console_edit.scroll_to_prompt()
+        if should_follow:
+            self.console_edit.scroll_to_prompt()
 
     def _flush_pending_stream_logs(self):
         if time.monotonic() < self._console_suppress_until:

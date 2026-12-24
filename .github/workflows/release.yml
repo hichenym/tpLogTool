@@ -248,7 +248,7 @@ jobs:
               throw "Committed version.json must deserialize to a JSON object."
           }
 
-          $manualFields = @("update_strategy", "show_change", "analytics")
+          $manualFields = @("update_strategy", "show_change")
           foreach ($field in $manualFields) {
               if (-not $existing.Contains($field)) {
                   throw "Committed version.json is missing required manual field: $field"
@@ -266,7 +266,10 @@ jobs:
               throw "Committed version.json field 'show_change' must be a JSON boolean."
           }
 
-          $analytics = $existing["analytics"]
+          $analytics = $null
+          if ($existing.Contains("analytics")) {
+              $analytics = $existing["analytics"]
+          }
           if ($null -ne $analytics -and $analytics -isnot [System.Collections.IDictionary]) {
               throw "Committed version.json field 'analytics' must be a JSON object or null."
           }
@@ -274,6 +277,9 @@ jobs:
           $versionInfo = [ordered]@{}
           foreach ($entry in $existing.GetEnumerator()) {
               $versionInfo[$entry.Key] = $entry.Value
+          }
+          if (-not $versionInfo.Contains("analytics")) {
+              $versionInfo["analytics"] = $null
           }
 
           $versionInfo["version"] = $version
@@ -368,7 +374,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $published = git show FETCH_HEAD:version.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $current = [version](($published -join "`n" | ConvertFrom-Json).version)
+          $publishedJson = ($published -join "`n").TrimStart([char]0xFEFF)
+          $current = [version](($publishedJson | ConvertFrom-Json).version)
           if ($current -gt $version) {
               Write-Host "Skipping v$version because main already lists v$current."
               return
