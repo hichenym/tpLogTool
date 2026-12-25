@@ -1,15 +1,18 @@
 {
-  "version": "3.9.3",
+  "version": "3.9.5",
   "build_date": "20261225",
-  "download_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.3/TPQueryTool.exe",
-  "file_size_mb": 140.96,
-  "file_size_bytes": 147809792,
-  "file_hash": "26082de31f8adc4f20de43080707feb809887803ed6110fd047c45af6401fe61",
+  "download_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.5/TPQueryTool.exe",
+  "file_size_mb": 141.04,
+  "file_size_bytes": 147889664,
+  "file_hash": "046ab499ffedfd9cabed692681230dc03e2d611b24b65e83d8c3a59aea2b9e6d",
   "hash_algorithm": "sha256",
-  "checksum_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.3/TPQueryTool.exe.sha256",
-  "release_notes_url": "https://github.com/hichenym/tpLogTool/releases/tag/v3.9.3",
+  "checksum_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.5/TPQueryTool.exe.sha256",
+  "release_notes_url": "https://github.com/hichenym/tpLogTool/releases/tag/v3.9.5",
   "update_strategy": "auto",
   "show_change": false,
-  "changelog": "优化调试页窗口的日志输出行为",
+  "changelog": [
+    "调试页支持多标签窗口",
+    "设备页支持批量登录设备"
+  ],
   "analytics": null
 }
