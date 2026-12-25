@@ -236,6 +236,7 @@ class DebugPageCommandHistoryTests(unittest.TestCase):
             _executing_backend_command="syscmd cat /tmp/test.log",
             _pending_stream_log_state=None,
             _stream_log_active=False,
+            _pending_console_commands=[],
             connected=False,
             _record_successful_command=lambda command: recorded_commands.append(command),
             _auto_open_pending_downloads=lambda: None,

@@ -49,6 +49,7 @@ from query_tool.utils.environment import environment_label
 from query_tool.utils.runtime_credential_cache import clear_environment_cache
 from query_tool.utils.session_manager import session_manager
 from query_tool.utils.siot_debug.service import clear_device_context_cache
+from query_tool.utils.message_manager import MessageManager, MessageType
 
 # 禁用SSL警告
 requests.packages.urllib3.disable_warnings()
@@ -251,6 +252,7 @@ class MainWindow(QMainWindow):
         self.status_label.setTextFormat(Qt.RichText)
         self.status_label.setStyleSheet(f"color: {theme_manager.token('text_primary')}; padding-left: 5px;")
         self.status_bar.addWidget(self.status_label, 1)
+        self._status_message_manager = MessageManager(self.status_label)
         
         # 下载进度标签 - 右侧
         self.download_progress_label = QLabel("")
@@ -582,8 +584,6 @@ class MainWindow(QMainWindow):
     
     def on_page_status_message(self, message, msg_type, timeout):
         """处理页面状态消息"""
-        from query_tool.utils.message_manager import MessageManager, MessageType
-        
         # 将字符串类型转换为枚举
         type_map = {
             "info": MessageType.INFO,
@@ -594,38 +594,27 @@ class MainWindow(QMainWindow):
         }
         
         message_type = type_map.get(msg_type, MessageType.INFO)
-        msg_manager = MessageManager(self.status_label)
-        msg_manager.show(message, message_type, timeout if timeout > 0 else None)
+        self._status_message_manager.show(message, message_type, timeout if timeout > 0 else None)
     
     def show_info(self, message, duration=2000):
         """显示信息消息"""
-        from query_tool.utils.message_manager import MessageManager, MessageType
-        msg_manager = MessageManager(self.status_label)
-        msg_manager.show(message, MessageType.INFO, duration)
+        self._status_message_manager.info(message, duration)
     
     def show_success(self, message, duration=3000):
         """显示成功消息"""
-        from query_tool.utils.message_manager import MessageManager, MessageType
-        msg_manager = MessageManager(self.status_label)
-        msg_manager.show(message, MessageType.SUCCESS, duration)
+        self._status_message_manager.success(message, duration)
 
     def show_warning(self, message, duration=3000):
         """显示警告消息"""
-        from query_tool.utils.message_manager import MessageManager, MessageType
-        msg_manager = MessageManager(self.status_label)
-        msg_manager.show(message, MessageType.WARNING, duration)
+        self._status_message_manager.warning(message, duration)
     
     def show_error(self, message, duration=5000):
         """显示错误消息"""
-        from query_tool.utils.message_manager import MessageManager, MessageType
-        msg_manager = MessageManager(self.status_label)
-        msg_manager.show(message, MessageType.ERROR, duration)
+        self._status_message_manager.error(message, duration)
 
     def show_progress(self, message):
         """显示进度消息"""
-        from query_tool.utils.message_manager import MessageManager, MessageType
-        msg_manager = MessageManager(self.status_label)
-        msg_manager.show(message, MessageType.PROGRESS, None)
+        self._status_message_manager.progress(message)
 
     def refresh_running_task_indicator(self):
         """Refresh the running-task indicator in the title bar."""

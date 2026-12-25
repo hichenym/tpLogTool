@@ -93,6 +93,7 @@ class DebugPageAutoOpenTests(unittest.TestCase):
             _executing_backend_command="GetSystemCfg /tmp/test.log",
             _pending_stream_log_state=None,
             _stream_log_active=False,
+            _pending_console_commands=[],
             connected=False,
             _record_successful_command=lambda command: None,
             _auto_open_pending_downloads=lambda: auto_open_calls.append("open"),

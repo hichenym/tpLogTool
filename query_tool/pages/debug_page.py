@@ -522,8 +522,9 @@ class DebugConsoleEdit(QTextEdit):
     command_submitted = pyqtSignal(str)
     history_prev_requested = pyqtSignal()
     history_next_requested = pyqtSignal()
-    clear_requested = pyqtSignal()
     input_text_changed = pyqtSignal(str)
+    copy_succeeded = pyqtSignal()
+    console_commands_pasted = pyqtSignal(object, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -535,16 +536,19 @@ class DebugConsoleEdit(QTextEdit):
         self._show_timestamps = True
         self._entries = []
         self._pressed_in_input_line = False
+        self._mouse_selecting = False
         self._browse_mode = False
         self._visible_cursor_width = 2
         self.setAcceptRichText(False)
         self.setUndoRedoEnabled(False)
         self.setLineWrapMode(QTextEdit.NoWrap)
         self.setPlaceholderText("登录后可直接输入命令，回车发送指令...")
-        self.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.copyAvailable.connect(self._auto_copy_selection)
+        self.setContextMenuPolicy(Qt.NoContextMenu)
+        self._copy_feedback_timer = QTimer(self)
+        self._copy_feedback_timer.setSingleShot(True)
+        self._copy_feedback_timer.setInterval(250)
+        self._copy_feedback_timer.timeout.connect(self._copy_selected_text)
         self.selectionChanged.connect(self._on_selection_changed)
-        self.customContextMenuRequested.connect(self._show_context_menu)
         self.setCursorWidth(self._visible_cursor_width)
 
     def set_input_enabled(self, enabled: bool):
@@ -731,7 +735,9 @@ class DebugConsoleEdit(QTextEdit):
                 return
             command = self.current_input()
             if not command.strip():
-                self.scroll_to_prompt()
+                self._replace_current_input("")
+                self.input_text_changed.emit("")
+                self.commit_console_submission_live("")
                 return
             self._replace_current_input("")
             self.input_text_changed.emit("")
@@ -760,12 +766,22 @@ class DebugConsoleEdit(QTextEdit):
             self.input_text_changed.emit(self.current_input())
 
     def mousePressEvent(self, event):
+        if event.button() == Qt.RightButton:
+            self._paste_clipboard_into_input()
+            event.accept()
+            return
+
         cursor = self.cursorForPosition(event.pos())
         self._pressed_in_input_line = cursor.position() >= self._input_prompt_start
+        self._mouse_selecting = event.button() == Qt.LeftButton
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
         super().mouseReleaseEvent(event)
+        self._mouse_selecting = False
+        self._copy_feedback_timer.stop()
+        if self.textCursor().hasSelection():
+            self._copy_selected_text()
         if not self._input_enabled or self._input_locked:
             return
         if self.textCursor().hasSelection():
@@ -785,30 +801,56 @@ class DebugConsoleEdit(QTextEdit):
     def focusInEvent(self, event):
         super().focusInEvent(event)
 
-    def _show_context_menu(self, pos):
-        menu = QMenu(self)
-        menu.setStyleSheet(f"""
-            QMenu {{
-                background-color: {t('bg_mid')};
-                color: {t('text_primary')};
-                border: 1px solid {t('border')};
-                padding: 2px;
-            }}
-            QMenu::item {{
-                padding: 6px 18px 6px 8px;
-                margin: 1px 2px;
-                border-radius: 2px;
-            }}
-            QMenu::item:selected {{
-                background-color: {t('selection_bg')};
-                color: {t('text_primary')};
-            }}
-        """)
-        clear_action = menu.addAction("清空窗口内容")
-        clear_action.setEnabled(bool(self._entries))
-        selected_action = menu.exec_(self.viewport().mapToGlobal(pos))
-        if selected_action == clear_action:
-            self.clear_requested.emit()
+    def contextMenuEvent(self, event):
+        event.accept()
+
+    def insertFromMimeData(self, source: QMimeData):
+        if not self._input_enabled or self._input_locked or not source.hasText():
+            super().insertFromMimeData(source)
+            return
+
+        pasted_text = source.text()
+        normalized_text = pasted_text.replace("\r\n", "\n").replace("\r", "\n")
+        if "\n" not in normalized_text:
+            super().insertFromMimeData(source)
+            return
+
+        current_input = self.current_input()
+        cursor = self.textCursor()
+        selection_start = max(0, min(cursor.position(), cursor.anchor()) - self._input_start)
+        selection_end = max(0, max(cursor.position(), cursor.anchor()) - self._input_start)
+        selection_start = min(selection_start, len(current_input))
+        selection_end = min(selection_end, len(current_input))
+        combined_text = (
+            current_input[:selection_start]
+            + normalized_text
+            + current_input[selection_end:]
+        )
+
+        lines = combined_text.split("\n")
+        trailing_input = "" if combined_text.endswith("\n") else lines[-1]
+        complete_lines = lines[:-1]
+        commands = [line.strip() for line in complete_lines if line.strip()]
+
+        self._replace_current_input("")
+        self._browse_mode = False
+        self.input_text_changed.emit("")
+        if commands:
+            self.console_commands_pasted.emit(commands, trailing_input)
+        else:
+            self.set_current_input(trailing_input)
+        self.scroll_to_prompt()
+
+    def _paste_clipboard_into_input(self):
+        if not self._input_enabled or self._input_locked:
+            return
+        mime_data = QApplication.clipboard().mimeData()
+        if not mime_data.hasText():
+            return
+        self._protect_cursor(force_end=True)
+        self.insertFromMimeData(mime_data)
+        self.input_text_changed.emit(self.current_input())
+        self.scroll_to_prompt()
 
     def _rebuild_document(self):
         current_input = self.current_input() if self._input_enabled else ""
@@ -918,6 +960,7 @@ class DebugConsoleEdit(QTextEdit):
         if not message:
             return
         scroll_state = self._capture_scroll_state()
+        preserve_selection = self._mouse_selecting or self.textCursor().hasSelection()
         current_input = self.current_input() if self._input_enabled else ""
         cursor = self.textCursor()
         cursor.movePosition(QTextCursor.End)
@@ -945,7 +988,8 @@ class DebugConsoleEdit(QTextEdit):
         else:
             self._input_start = self._input_prompt_start
 
-        self.setTextCursor(cursor)
+        if not preserve_selection:
+            self.setTextCursor(cursor)
         self._restore_scroll_state(scroll_state, removed_blocks)
 
     def _trim_stream_blocks(self):
@@ -995,10 +1039,6 @@ class DebugConsoleEdit(QTextEdit):
             self._move_cursor_to_end(ensure_visible=True)
             self._show_input_cursor()
 
-    def _auto_copy_selection(self, available: bool):
-        if available:
-            self.copy()
-
     def _show_input_cursor(self):
         if self.textCursor().hasSelection():
             self.setCursorWidth(0)
@@ -1011,10 +1051,20 @@ class DebugConsoleEdit(QTextEdit):
     def _on_selection_changed(self):
         if self.textCursor().hasSelection():
             self._hide_input_cursor()
+            if not self._mouse_selecting:
+                self._copy_feedback_timer.start()
         elif self._browse_mode:
+            self._copy_feedback_timer.stop()
             self._hide_input_cursor()
         else:
+            self._copy_feedback_timer.stop()
             self._show_input_cursor()
+
+    def _copy_selected_text(self):
+        if not self.textCursor().hasSelection():
+            return
+        self.copy()
+        self.copy_succeeded.emit()
 
     def _input_line_timestamp(self) -> datetime:
         if self._entries:
@@ -1186,6 +1236,8 @@ class DebugPage(BasePage):
         self.command_running = False
         self._executing_command = ""
         self._executing_backend_command = ""
+        self._pending_console_commands = []
+        self._pending_console_input = ""
         self.current_context = {}
         self.shortcut_commands = []
         self.shortcut_collapsed = False
@@ -1305,12 +1357,18 @@ class DebugPage(BasePage):
         command_title_label = QLabel("交互")
         command_title_label.setStyleSheet(f"color: {t('text_primary')}; font-weight: 600;")
 
-        command_hint_label = QLabel("（交互卡顿时右键清空一下窗口）")
+        command_hint_label = QLabel("交互窗口卡顿时清空窗口")
         command_hint_label.setStyleSheet(f"color: {t('text_hint')};")
+
+        self.clear_console_button = QPushButton("清空窗口")
+        self.clear_console_button.setFixedHeight(24)
+        self.clear_console_button.setCursor(Qt.PointingHandCursor)
+        self.clear_console_button.setToolTip("清空交互窗口内容")
 
         command_header.addWidget(command_title_label)
         command_header.addWidget(command_hint_label)
         command_header.addStretch(1)
+        command_header.addWidget(self.clear_console_button)
         command_layout.addLayout(command_header)
 
         self.console_edit = DebugConsoleEdit()
@@ -1319,8 +1377,10 @@ class DebugPage(BasePage):
         self.console_edit.command_submitted.connect(self.on_console_command_submitted)
         self.console_edit.history_prev_requested.connect(self.on_history_prev_requested_from_console)
         self.console_edit.history_next_requested.connect(self.on_history_next_requested_from_console)
-        self.console_edit.clear_requested.connect(self.on_console_clear_requested)
+        self.console_edit.copy_succeeded.connect(lambda: self.show_success("复制成功", 1000))
+        self.console_edit.console_commands_pasted.connect(self.on_console_commands_pasted)
         self.console_edit.input_text_changed.connect(self.on_console_input_text_changed)
+        self.clear_console_button.clicked.connect(self.on_console_clear_requested)
         self.console_edit.installEventFilter(self)
         command_layout.addWidget(self.console_edit, 1)
 
@@ -1733,6 +1793,14 @@ class DebugPage(BasePage):
 
     def on_console_command_submitted(self, command):
         self._submit_command(command, source="console")
+
+    def on_console_commands_pasted(self, commands, trailing_input):
+        if not commands:
+            self.console_edit.set_current_input(trailing_input)
+            return
+        self._pending_console_commands = list(commands[1:])
+        self._pending_console_input = trailing_input
+        self._submit_command(commands[0], source="console")
 
     def on_send_button_clicked(self):
         command = self._normalize_display_command(self.command_input.text())
@@ -2170,6 +2238,12 @@ class DebugPage(BasePage):
             return
 
         raw_command = command if command is not None else ""
+        if source == "console":
+            commands = self._split_console_command_batch(raw_command)
+            if len(commands) > 1:
+                commands = [line for line in commands if self._normalize_display_command(line)]
+                self._pending_console_commands = commands[1:]
+                raw_command = commands[0] if commands else ""
         command = self._normalize_display_command(raw_command)
         if not command and source == "console":
             self.console_edit.scroll_to_prompt()
@@ -2207,6 +2281,10 @@ class DebugPage(BasePage):
         )
         if source != "auto":
             self.command_input.clear()
+
+    @staticmethod
+    def _split_console_command_batch(command):
+        return [line.strip() for line in str(command or "").splitlines() if line.strip()]
 
     def on_worker_status_message(self, message):
         if not self._should_suppress_output(message):
@@ -2286,6 +2364,8 @@ class DebugPage(BasePage):
         self.command_running = False
         self._executing_command = ""
         self._executing_backend_command = ""
+        self._pending_console_commands = []
+        self._pending_console_input = ""
         self.current_context = {}
         self._stream_log_active = False
         self._pending_stream_log_state = None
@@ -2330,11 +2410,22 @@ class DebugPage(BasePage):
             self._stream_log_active = self._pending_stream_log_state
         self._pending_stream_log_state = None
         self._last_command_failed = False
+        if self._pending_console_commands and self.connected:
+            self._flush_pending_output()
+            self._flush_pending_stream_logs()
+            next_command = self._pending_console_commands.pop(0)
+            self._submit_command(next_command, source="console")
+            return
+        self._pending_console_commands.clear()
         if self.connected:
+            pending_console_input = self._pending_console_input
+            self._pending_console_input = ""
             if not self.console_edit._input_enabled:
                 self.console_edit.set_input_enabled(True)
             else:
                 self.console_edit.set_input_locked_quietly(False)
+            if pending_console_input:
+                self.console_edit.set_current_input(pending_console_input)
             if self.last_command_source != "console":
                 self.command_input.setEnabled(True)
                 self.command_type_combo.setEnabled(True)
