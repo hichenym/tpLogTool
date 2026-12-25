@@ -33,11 +33,18 @@ class DebugPageAutoOpenTests(unittest.TestCase):
 
         self.assertEqual([str(Path("C:/tmp/test.log"))], page._pending_auto_open_download_paths)
 
-    def test_collect_auto_open_download_path_ignores_non_manual_or_non_download_command(self):
-        page = self._make_page_stub(
-            last_command_source="auto",
-            _executing_backend_command="syscmd cat /tmp/test.log",
-        )
+    def test_collect_auto_open_download_path_accepts_all_user_send_sources(self):
+        for source in ("console", "input", "shortcut", "auto"):
+            with self.subTest(source=source):
+                page = self._make_page_stub(last_command_source=source)
+                page._should_auto_open_downloads_for_current_command = lambda: DebugPage._should_auto_open_downloads_for_current_command(page)
+
+                DebugPage._collect_auto_open_download_path(page, "文件已下载到: C:/tmp/test.log")
+
+                self.assertEqual([str(Path("C:/tmp/test.log"))], page._pending_auto_open_download_paths)
+
+    def test_collect_auto_open_download_path_ignores_non_download_commands(self):
+        page = self._make_page_stub(_executing_backend_command="syscmd cat /tmp/test.log")
         page._should_auto_open_downloads_for_current_command = lambda: DebugPage._should_auto_open_downloads_for_current_command(page)
 
         DebugPage._collect_auto_open_download_path(page, "文件已下载到: C:/tmp/test.log")
@@ -51,11 +58,15 @@ class DebugPageAutoOpenTests(unittest.TestCase):
             root = Path(tmpdir)
             text_file = root / "test.log"
             text_file.write_text("hello\nworld\n", encoding="utf-8")
+            data_file = root / "keylog.data"
+            data_file.write_text("keylog contents\n", encoding="utf-8")
             binary_file = root / "test.bin"
             binary_file.write_bytes(b"\x00\x01\x02\x03")
 
             page = self._make_page_stub(
-                _pending_auto_open_download_paths=[str(text_file), str(binary_file)],
+                _pending_auto_open_download_paths=[
+                    str(text_file), str(data_file), str(binary_file)
+                ],
                 append_output=lambda text, color=None: messages.append(text),
             )
             page._is_text_download_file_path = lambda path: DebugPage._is_text_download_file_path(page, path)
@@ -63,7 +74,7 @@ class DebugPageAutoOpenTests(unittest.TestCase):
 
             DebugPage._auto_open_pending_downloads(page)
 
-        self.assertEqual([str(text_file)], opened)
+        self.assertEqual([str(text_file), str(data_file)], opened)
         self.assertEqual([], messages)
         self.assertEqual([], page._pending_auto_open_download_paths)
 

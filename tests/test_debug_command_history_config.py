@@ -57,6 +57,103 @@ class DebugCommandHistoryConfigTests(unittest.TestCase):
             config.debug_command_history,
         )
 
+    def test_save_app_config_stores_command_history_per_device_sn(self):
+        manager = ConfigManager()
+        stored_values = {}
+
+        with mock.patch.object(
+            manager,
+            "_set_value",
+            side_effect=lambda key, value, *_args, **_kwargs: stored_values.__setitem__(key, value) or True,
+        ):
+            manager.save_app_config(
+                AppConfig(
+                    debug_command_history_by_sn={
+                        "sn001": ["ls", "pwd"],
+                        "SN002": ["cat /tmp/test.log"],
+                    },
+                )
+            )
+
+        self.assertEqual(
+            {"SN001": ["ls", "pwd"], "SN002": ["cat /tmp/test.log"]},
+            json.loads(stored_values["debug_command_history_by_sn"]),
+        )
+
+    def test_load_app_config_reads_and_normalizes_per_device_histories(self):
+        manager = ConfigManager()
+        stored_values = {
+            "debug_command_history_by_sn": json.dumps(
+                {"sn001": ["ls", "pwd"], "SN002": ["cat /tmp/test.log"]},
+                ensure_ascii=False,
+            ),
+        }
+
+        with mock.patch.object(
+            manager,
+            "_get_value",
+            side_effect=lambda key, default=None: stored_values.get(key, default),
+        ):
+            config = manager.load_app_config()
+
+        self.assertEqual(
+            {"SN001": ["ls", "pwd"], "SN002": ["cat /tmp/test.log"]},
+            config.debug_command_history_by_sn,
+        )
+
+    def test_save_app_config_stores_debug_session_tabs_as_json(self):
+        manager = ConfigManager()
+        stored_values = {}
+
+        with mock.patch.object(
+            manager,
+            "_set_value",
+            side_effect=lambda key, value, *_args, **_kwargs: stored_values.__setitem__(key, value) or True,
+        ):
+            manager.save_app_config(
+                AppConfig(
+                    debug_session_tabs=[
+                        {"sn": "SN001", "title": "SN001"},
+                        {"sn": "", "title": "标签页2"},
+                    ]
+                )
+            )
+
+        self.assertEqual(
+            [
+                {"sn": "SN001", "title": "SN001"},
+                {"sn": "", "title": "标签页2"},
+            ],
+            json.loads(stored_values["debug_session_tabs"]),
+        )
+
+    def test_load_app_config_reads_debug_session_tabs(self):
+        manager = ConfigManager()
+        stored_values = {
+            "debug_session_tabs": json.dumps(
+                [
+                    {"sn": " SN001 ", "title": " SN001 "},
+                    {"sn": "", "title": "标签页2"},
+                ],
+                ensure_ascii=False,
+            ),
+        }
+
+        with mock.patch.object(
+            manager,
+            "_get_value",
+            side_effect=lambda key, default=None: stored_values.get(key, default),
+        ):
+            config = manager.load_app_config()
+
+        self.assertEqual(
+            [
+                {"sn": "SN001", "title": "SN001"},
+                {"sn": "", "title": "标签页2"},
+            ],
+            config.debug_session_tabs,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

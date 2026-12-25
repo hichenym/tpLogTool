@@ -421,7 +421,7 @@ class SettingsDialog(AdaptiveDialog):
         
         # 创建标签页
         self.tab_widget = QTabWidget()
-        self.tab_widget.setStyleSheet(StyleManager.get_TAB_WIDGET())
+        self.tab_widget.setStyleSheet(self._get_settings_tab_stylesheet())
         
         # 账号配置标签页
         account_tab = self.create_account_tab()
@@ -459,6 +459,36 @@ class SettingsDialog(AdaptiveDialog):
         button_layout.addWidget(self.cancel_btn)
         layout.addLayout(button_layout)
     
+    @staticmethod
+    def _get_settings_tab_stylesheet():
+        return f"""
+        QTabWidget::pane {{
+            border: 1px solid {t('border')};
+            border-radius: 4px;
+            background-color: {t('bg_dark')};
+        }}
+        QTabBar::tab {{
+            color: {t('text_secondary')};
+            background-color: {t('bg_mid')};
+            border: 1px solid {t('border')};
+            border-bottom: 1px solid {t('border')};
+            border-top-left-radius: 4px;
+            border-top-right-radius: 4px;
+            padding: 5px 10px;
+            min-height: 20px;
+            margin-right: 3px;
+        }}
+        QTabBar::tab:selected {{
+            color: {t('text_primary')};
+            background-color: {t('bg_dark')};
+            border-bottom-color: {t('bg_dark')};
+        }}
+        QTabBar::tab:hover:!selected {{
+            color: {t('text_primary')};
+            background-color: {t('bg_hover')};
+        }}
+        """
+
     def create_account_tab(self):
         """创建账号配置标签页（包含运维、Seetong 和固件账号）"""
         tab = QWidget()

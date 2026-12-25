@@ -519,6 +519,13 @@ class DeviceStatusPage(BasePage):
         self.batch_collect_btn.setFixedSize(100, 28)
         self.batch_collect_btn.setEnabled(False)
         self.batch_collect_btn.clicked.connect(self.on_batch_collect)
+
+        self.batch_debug_btn = QPushButton("批量登录")
+        self.batch_debug_btn.setIcon(QIcon(":/icons/common/connect.png"))
+        self.batch_debug_btn.setIconSize(QSize(16, 16))
+        self.batch_debug_btn.setFixedSize(100, 28)
+        self.batch_debug_btn.setEnabled(False)
+        self.batch_debug_btn.clicked.connect(self.on_batch_debug)
         
         # 提示文本
         result_tip = QLabel("提示: 双击单元格可复制内容，右击设备行展开操作")
@@ -529,6 +536,7 @@ class DeviceStatusPage(BasePage):
         batch_layout.addWidget(self.batch_reboot_btn)
         batch_layout.addWidget(self.batch_upgrade_btn)
         batch_layout.addWidget(self.batch_collect_btn)
+        batch_layout.addWidget(self.batch_debug_btn)
         batch_layout.addWidget(self.upgrade_stress_btn)
         batch_layout.addStretch()
         batch_layout.addWidget(result_tip)  # 添加提示到右侧
@@ -1525,6 +1533,51 @@ class DeviceStatusPage(BasePage):
         self.batch_upgrade_btn.setEnabled(has_checked)
         self.upgrade_stress_btn.setEnabled(has_checked)
         self.batch_collect_btn.setEnabled(has_checked)
+        self.batch_debug_btn.setEnabled(has_checked)
+
+    def on_batch_debug(self):
+        selected_sns = []
+        seen_sns = set()
+        for row in range(self.result_table.rowCount()):
+            checkbox_widget = self.result_table.cellWidget(row, 0)
+            checkbox = checkbox_widget.findChild(QCheckBox) if checkbox_widget else None
+            if checkbox is None or not checkbox.isChecked():
+                continue
+            sn_item = self.result_table.item(row, 3)
+            sn = sn_item.text().strip() if sn_item else ""
+            normalized_sn = sn.upper()
+            if sn and normalized_sn not in seen_sns:
+                seen_sns.add(normalized_sn)
+                selected_sns.append(sn)
+
+        if not selected_sns:
+            self.show_warning("请先选择要登录的设备")
+            return
+        main_window = self.window()
+        if not hasattr(main_window, "open_debug_page_for_sns"):
+            self.show_warning("当前窗口不支持批量跳转到调试页")
+            return
+
+        if len(selected_sns) > 10:
+            self.show_warning("最多只能同时登录10台设备")
+            return
+
+        get_page_by_name = getattr(main_window, "get_page_by_name", None)
+        if callable(get_page_by_name):
+            _, debug_page = get_page_by_name("调试")
+            available_slots = getattr(debug_page, "available_debug_login_slots", None)
+            if callable(available_slots):
+                remaining = available_slots()
+                if len(selected_sns) > remaining:
+                    self.show_warning(
+                        f"调试页还能登录 {remaining} 台设备，请在调试页关闭标签"
+                    )
+                    return
+
+        if main_window.open_debug_page_for_sns(selected_sns):
+            self.show_info(f"正在批量登录 {len(selected_sns)} 台设备")
+        else:
+            self.show_warning("未找到调试页面")
     
     def on_wake_single(self, row):
         """单个设备唤醒"""

@@ -5,10 +5,12 @@
 from datetime import datetime
 import locale
 from pathlib import Path
+import re
 import time
+import weakref
 
 from PyQt5.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, QThread, QTimer, Qt, QUrl, pyqtSignal
-from PyQt5.QtGui import QColor, QDesktopServices, QDrag, QIcon, QImage, QKeySequence, QPixmap, QTextCharFormat, QTextCursor
+from PyQt5.QtGui import QColor, QDesktopServices, QDrag, QFontMetrics, QIcon, QImage, QKeySequence, QPixmap, QTextCharFormat, QTextCursor
 from PyQt5.QtWidgets import (
     QApplication,
     QAbstractItemView,
@@ -22,11 +24,16 @@ from PyQt5.QtWidgets import (
     QLayout,
     QLineEdit,
     QMenu,
+    QPlainTextEdit,
     QPushButton,
     QListWidget,
     QListWidgetItem,
+    QScrollBar,
     QScrollArea,
+    QStackedWidget,
+    QTabBar,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -130,6 +137,314 @@ class FlowLayout(QLayout):
             line_height = max(line_height, hint.height())
 
         return y + line_height - rect.y() + bottom
+
+
+class SessionTabBar(QTabBar):
+    close_requested = pyqtSignal(str)
+
+    def __init__(self, owner, parent=None):
+        super().__init__(parent)
+        self._owner = owner
+        self.setMouseTracking(True)
+        self.setUsesScrollButtons(False)
+        self.setExpanding(False)
+        self.setElideMode(Qt.ElideNone)
+        self._hovered_index = -1
+
+    def add_close_button(self, index: int, device_sn: str):
+        button = QToolButton(self)
+        button.setObjectName("debugSessionCloseButton")
+        button.setProperty("session_status", "disconnected")
+        button.setAutoRaise(True)
+        button.setFixedSize(18, 18)
+        button.installEventFilter(self)
+        button.clicked.connect(
+            lambda _checked=False, sn=device_sn, action_button=button:
+                self._handle_tab_action_click(action_button, sn)
+        )
+        self.setTabButton(index, QTabBar.RightSide, button)
+        self._update_tab_action_button(index, button)
+        self._owner._refresh_after_tab_change()
+
+    def mouseMoveEvent(self, event):
+        self._show_close_button(self.tabAt(event.pos()))
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self._show_close_button(-1)
+        super().leaveEvent(event)
+
+    def eventFilter(self, watched, event):
+        if (
+            watched.objectName() == "debugSessionCloseButton"
+            and event.type() == QEvent.Enter
+        ):
+            hovered_index = next(
+                (
+                    index
+                    for index in range(self.count())
+                    if self.tabButton(index, QTabBar.RightSide) is watched
+                ),
+                -1,
+            )
+            self._show_close_button(hovered_index)
+        return super().eventFilter(watched, event)
+
+    def _show_close_button(self, visible_index: int):
+        self._hovered_index = visible_index
+        for index in range(self.count()):
+            button = self.tabButton(index, QTabBar.RightSide)
+            if button is not None:
+                self._update_tab_action_button(index, button)
+
+    def set_tab_status(self, index: int, state: str):
+        button = self.tabButton(index, QTabBar.RightSide)
+        if button is None:
+            return
+        button.setProperty("session_status", state)
+        self._update_tab_action_button(index, button)
+
+    def _handle_tab_action_click(self, button: QToolButton, device_sn: str):
+        if button.property("close_visible"):
+            self.close_requested.emit(device_sn)
+
+    def refresh_action_buttons(self):
+        for index in range(self.count()):
+            button = self.tabButton(index, QTabBar.RightSide)
+            if button is not None:
+                self._update_tab_action_button(index, button)
+
+    def _update_tab_action_button(self, index: int, button: QToolButton):
+        state = button.property("session_status") or "disconnected"
+        show_close = index == self._hovered_index
+        button.setText("×" if show_close else "●")
+        if show_close:
+            button.setToolTip("断开并关闭此设备")
+        else:
+            status_labels = {
+                "connecting": "连接中",
+                "connected": "已连接",
+                "failed": "连接失败",
+                "disconnected": "未登录",
+            }
+            button.setToolTip(status_labels.get(state, status_labels["disconnected"]))
+        button.setStyleSheet(
+            DebugPage._get_session_tab_action_stylesheet(state, show_close)
+        )
+        button.setProperty("close_visible", show_close)
+        button.setCursor(Qt.PointingHandCursor if show_close else Qt.ArrowCursor)
+        button.setVisible(True)
+
+    def wheelEvent(self, event):
+        vertical_delta = event.angleDelta().y()
+        horizontal_delta = event.angleDelta().x()
+        delta = vertical_delta or horizontal_delta
+        if delta:
+            scroll_bar = self._owner.tab_scroll_area.horizontalScrollBar()
+            step = max(60, scroll_bar.singleStep())
+            movement = round(delta * step / 120)
+            if vertical_delta:
+                movement = -movement
+            scroll_bar.setValue(scroll_bar.value() + movement)
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+
+class SessionTabWidget(QWidget):
+    currentChanged = pyqtSignal(int)
+    SCROLL_INDICATOR_HEIGHT = 6
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._corner_widget = None
+        self._syncing_scroll_indicator = False
+
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        self.header_layout = QHBoxLayout()
+        self.header_layout.setContentsMargins(0, 0, 0, 0)
+        self.header_layout.setSpacing(0)
+        root_layout.addLayout(self.header_layout)
+
+        self.tabs_column = QWidget(self)
+        tabs_column_layout = QVBoxLayout(self.tabs_column)
+        tabs_column_layout.setContentsMargins(0, 0, 0, 0)
+        tabs_column_layout.setSpacing(0)
+
+        self.tab_scroll_area = QScrollArea(self.tabs_column)
+        self.tab_scroll_area.setObjectName("debugSessionTabScrollArea")
+        self.tab_scroll_area.setFrameShape(QFrame.NoFrame)
+        self.tab_scroll_area.setWidgetResizable(False)
+        self.tab_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tab_scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.session_tab_bar = SessionTabBar(self, self.tab_scroll_area)
+        self.session_tab_bar.setObjectName("debugSessionTabBar")
+        self.tab_scroll_area.setWidget(self.session_tab_bar)
+        tabs_column_layout.addWidget(self.tab_scroll_area)
+        self.header_layout.addWidget(self.tabs_column, 1)
+
+        self.scroll_indicator = QScrollBar(Qt.Horizontal, self.tabs_column)
+        self.scroll_indicator.setObjectName("debugSessionScrollIndicator")
+        self.scroll_indicator.setFixedHeight(self.SCROLL_INDICATOR_HEIGHT)
+        self.scroll_indicator.setFocusPolicy(Qt.NoFocus)
+        self.scroll_indicator.setStyleSheet(self._get_scroll_indicator_stylesheet())
+        self.scroll_indicator.hide()
+        tabs_column_layout.addWidget(self.scroll_indicator)
+
+        self.stack = QStackedWidget(self)
+        self.stack.setObjectName("debugSessionStack")
+        root_layout.addWidget(self.stack, 1)
+
+        self.session_tab_bar.currentChanged.connect(self._on_tab_changed)
+        native_scroll_bar = self.tab_scroll_area.horizontalScrollBar()
+        native_scroll_bar.setSingleStep(80)
+        native_scroll_bar.valueChanged.connect(self._sync_scroll_indicator)
+        native_scroll_bar.rangeChanged.connect(self._sync_scroll_indicator)
+        self.scroll_indicator.valueChanged.connect(self._on_scroll_indicator_changed)
+
+    @staticmethod
+    def _get_scroll_indicator_stylesheet():
+        return f"""
+        QScrollBar:horizontal {{
+            border: none;
+            background: {t('bg_mid')};
+            height: {SessionTabWidget.SCROLL_INDICATOR_HEIGHT}px;
+            margin: 0px;
+        }}
+        QScrollBar::handle:horizontal {{
+            background: {t('border_hover')};
+            border-radius: 2px;
+            min-width: 18px;
+        }}
+        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
+            width: 0px;
+            background: transparent;
+        }}
+        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
+            background: {t('bg_mid')};
+        }}
+        """
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._refresh_tab_strip)
+
+    def _refresh_tab_strip(self):
+        natural_size = self.session_tab_bar.sizeHint()
+        tab_height = max(1, natural_size.height())
+        viewport_width = self.tab_scroll_area.viewport().width()
+        self.session_tab_bar.setMinimumWidth(0)
+        self.session_tab_bar.setMinimumHeight(tab_height)
+        self.session_tab_bar.resize(max(natural_size.width(), viewport_width), tab_height)
+        last_tab_width = (
+            self.session_tab_bar.tabRect(self.session_tab_bar.count() - 1).right() + 1
+            if self.session_tab_bar.count()
+            else 0
+        )
+        tab_width = max(viewport_width, last_tab_width)
+        self.session_tab_bar.setMinimumWidth(tab_width)
+        self.session_tab_bar.resize(tab_width, tab_height)
+        self.tab_scroll_area.setFixedHeight(tab_height)
+        self._sync_scroll_indicator()
+
+    def _refresh_after_tab_change(self):
+        self._refresh_tab_strip()
+        QTimer.singleShot(0, self._refresh_tab_strip)
+
+    def _sync_scroll_indicator(self, *_args):
+        if self._syncing_scroll_indicator:
+            return
+
+        native_scroll_bar = self.tab_scroll_area.horizontalScrollBar()
+        overflows = native_scroll_bar.maximum() > native_scroll_bar.minimum()
+        self._syncing_scroll_indicator = True
+        self.scroll_indicator.setRange(
+            native_scroll_bar.minimum(), native_scroll_bar.maximum()
+        )
+        self.scroll_indicator.setPageStep(native_scroll_bar.pageStep())
+        self.scroll_indicator.setSingleStep(native_scroll_bar.singleStep())
+        self.scroll_indicator.setValue(native_scroll_bar.value())
+        self.scroll_indicator.setVisible(overflows)
+        self.scroll_indicator.setEnabled(overflows)
+        self._syncing_scroll_indicator = False
+
+    def _on_scroll_indicator_changed(self, value):
+        if not self._syncing_scroll_indicator:
+            self.tab_scroll_area.horizontalScrollBar().setValue(value)
+
+    def _on_tab_changed(self, index):
+        if 0 <= index < self.stack.count():
+            self.stack.setCurrentIndex(index)
+            QTimer.singleShot(0, lambda selected=index: self._ensure_tab_visible(selected))
+        self.currentChanged.emit(index)
+
+    def _ensure_tab_visible(self, index):
+        if index < 0 or index >= self.session_tab_bar.count():
+            return
+        tab_rect = self.session_tab_bar.tabRect(index)
+        scroll_bar = self.tab_scroll_area.horizontalScrollBar()
+        viewport_width = self.tab_scroll_area.viewport().width()
+        if tab_rect.left() < scroll_bar.value():
+            scroll_bar.setValue(tab_rect.left())
+        elif tab_rect.right() >= scroll_bar.value() + viewport_width:
+            scroll_bar.setValue(tab_rect.right() - viewport_width + 1)
+
+    def addTab(self, widget, title):
+        index = self.stack.addWidget(widget)
+        self.session_tab_bar.insertTab(index, title)
+        self._refresh_after_tab_change()
+        return index
+
+    def removeTab(self, index):
+        widget = self.stack.widget(index)
+        self.stack.removeWidget(widget)
+        self.session_tab_bar.removeTab(index)
+        self._refresh_after_tab_change()
+
+    def setCornerWidget(self, widget, _corner=Qt.TopRightCorner):
+        if self._corner_widget is not None:
+            self.header_layout.removeWidget(self._corner_widget)
+            self._corner_widget.hide()
+        self._corner_widget = widget
+        if widget is not None:
+            widget.setParent(self)
+            self.header_layout.addWidget(widget)
+
+    def tabBar(self):
+        return self.session_tab_bar
+
+    def widget(self, index):
+        return self.stack.widget(index)
+
+    def currentWidget(self):
+        return self.stack.currentWidget()
+
+    def indexOf(self, widget):
+        return self.stack.indexOf(widget)
+
+    def currentIndex(self):
+        return self.session_tab_bar.currentIndex()
+
+    def setCurrentIndex(self, index):
+        self.session_tab_bar.setCurrentIndex(index)
+
+    def setCurrentWidget(self, widget):
+        index = self.indexOf(widget)
+        if index >= 0:
+            self.setCurrentIndex(index)
+
+    def tabText(self, index):
+        return self.session_tab_bar.tabText(index)
+
+    def setTabText(self, index, title):
+        self.session_tab_bar.setTabText(index, title)
+        self._refresh_after_tab_change()
+
+    def setTabToolTip(self, index, tool_tip):
+        self.session_tab_bar.setTabToolTip(index, tool_tip)
 
 
 class HistoryLineEdit(QLineEdit):
@@ -1181,6 +1496,7 @@ class ShortcutEditDialog(AdaptiveDialog):
 class DebugPage(BasePage):
     """设备调试页面"""
 
+    MAX_SESSIONS = 10
     MAX_SHORTCUTS = 50
     MAX_HISTORY = 100
     PENDING_RECONNECT_DELAY_MS = 800
@@ -1225,19 +1541,30 @@ class DebugPage(BasePage):
     request_connect = pyqtSignal(str, str, str, str, str, str)
     request_command = pyqtSignal(str, int, str)
     request_disconnect = pyqtSignal()
+    session_state_changed = pyqtSignal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, session_tab=False, session_sn=""):
         super().__init__(parent)
         self.page_name = "调试"
+        self._session_tab_mode = bool(session_tab)
+        self._session_coordinator_ref = None
+        self._session_sn = str(session_sn or "").strip()
+        self._session_closing = False
+        self._session_state = "disconnected"
+        self._history_event_filter_installed = False
         self.default_timeout_ms = DEFAULT_COMMAND_TIMEOUT_MS
         self.connected = False
         self.connecting = False
         self.canceling_connect = False
         self.command_running = False
+        self._command_bar_disabled_for_command = False
         self._executing_command = ""
         self._executing_backend_command = ""
         self._pending_console_commands = []
+        self._pending_console_command_broadcasts = []
+        self._pending_console_command_sources = []
         self._pending_console_input = ""
+        self._shortcut_geometry_refresh_pending = False
         self.current_context = {}
         self.shortcut_commands = []
         self.shortcut_collapsed = False
@@ -1268,18 +1595,537 @@ class DebugPage(BasePage):
         self._stream_log_flush_timer.setInterval(180)
         self._stream_log_flush_timer.timeout.connect(self._flush_pending_stream_logs)
 
-        self.init_ui()
-        self.init_worker()
+        if self._session_tab_mode:
+            self.init_ui()
+            self.load_config()
+            self.init_worker()
+        else:
+            self._sessions = {}
+            self._closing_sessions = {}
+            self._closing_session_threads = {}
+            self.init_coordinator_ui()
+
+    def init_coordinator_ui(self):
+        self._send_all_enabled = False
+        page_layout = QVBoxLayout(self)
+        self._coordinator_page_layout = page_layout
+        self._shared_controls_frame = None
+        page_layout.setContentsMargins(5, 5, 5, 5)
+        page_layout.setSpacing(2)
+
+        self.session_tabs = SessionTabWidget()
+        self.session_tabs.setObjectName("debugSessionTabs")
+        self.session_tabs.tabBar().setObjectName("debugSessionTabBar")
+        self.session_tabs.setStyleSheet(self._get_session_tabs_stylesheet())
+        self.session_tabs.session_tab_bar.close_requested.connect(self.close_session_tab)
+        self.session_tabs.currentChanged.connect(self._on_session_tab_changed)
+
+        self.session_toolbar = QFrame(self.session_tabs)
+        self._apply_plain_toolbar_style(self.session_toolbar)
+        toolbar_layout = QHBoxLayout(self.session_toolbar)
+        toolbar_layout.setContentsMargins(4, 0, 4, 0)
+        toolbar_layout.setSpacing(4)
+        self.add_session_button = QPushButton(self.session_tabs)
+        self.add_session_button.setObjectName("debugSessionAddButton")
+        self.add_session_button.setIcon(QIcon(":/icons/common/add.png"))
+        self.add_session_button.setIconSize(QSize(16, 16))
+        self.add_session_button.setFixedSize(28, 28)
+        self.add_session_button.setToolTip("添加调试标签页")
+        self.add_session_button.setStyleSheet(self._get_add_button_stylesheet())
+        self.add_session_button.clicked.connect(self.add_session_tab)
+        toolbar_layout.addWidget(self.add_session_button)
+        separator_label = QLabel("|", self.session_toolbar)
+        separator_label.setFixedHeight(32)
+        separator_label.setAlignment(Qt.AlignCenter)
+        toolbar_layout.addWidget(separator_label)
+
+        self.download_path_label = PathDisplayLabel()
+        self.download_path_label.setFixedSize(190, 32)
+        self.download_path_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.download_path_label.setToolTip("双击打开下载目录")
+        self.download_path_label.double_clicked.connect(self.open_download_directory)
+        self.download_path_label.setStyleSheet(self._get_download_path_label_stylesheet())
+        self.choose_download_path_btn = QPushButton()
+        self.choose_download_path_btn.setFixedSize(26, 32)
+        self.choose_download_path_btn.setIcon(QIcon(":/icons/common/dir.png"))
+        self.choose_download_path_btn.setIconSize(QSize(14, 14))
+        self.choose_download_path_btn.setToolTip("选择下载目录")
+        self.choose_download_path_btn.clicked.connect(self.choose_download_directory)
+        self.choose_download_path_btn.setStyleSheet(self._get_download_path_button_stylesheet())
+        toolbar_layout.addWidget(self.download_path_label)
+        toolbar_layout.addWidget(self.choose_download_path_btn)
+        self.session_tabs.setCornerWidget(self.session_toolbar, Qt.TopRightCorner)
+        self.session_tabs.tabBar().setVisible(True)
+        page_layout.addWidget(self.session_tabs, 1)
+        self._shared_controls_frame = QFrame(self)
+        self._shared_controls_frame.setObjectName("debugSharedControlsFrame")
+        self._apply_plain_toolbar_style(self._shared_controls_frame)
+        self._shared_controls_layout = QVBoxLayout(self._shared_controls_frame)
+        self._shared_controls_layout.setContentsMargins(0, 0, 0, 0)
+        self._shared_controls_layout.setSpacing(4)
+        page_layout.addWidget(self._shared_controls_frame, 0)
+        self.update_download_path_label()
+        saved_tabs = config_manager.load_app_config().debug_session_tabs
+        if saved_tabs:
+            blank_tab_number = 0
+            for tab in saved_tabs[:self.MAX_SESSIONS]:
+                device_sn = str(tab.get("sn", "") or "").strip()
+                title = str(tab.get("title", "") or "").strip()
+                if not title:
+                    if device_sn:
+                        title = device_sn
+                    else:
+                        blank_tab_number += 1
+                        title = "标签页" if blank_tab_number == 1 else f"标签页{blank_tab_number}"
+                self._create_session_tab(device_sn, initial_title=title)
+            if self.session_tabs.tabBar().count() == 0:
+                self._create_session_tab("", initial_title="标签页")
+        else:
+            self._create_session_tab("", initial_title="标签页")
+        self.session_tabs.setCurrentIndex(0)
+        self._next_session_label = 2
+        for index in range(self.session_tabs.tabBar().count()):
+            title = self.session_tabs.tabText(index)
+            match = re.fullmatch(r"标签页(\d+)", title)
+            if match:
+                self._next_session_label = max(self._next_session_label, int(match.group(1)) + 1)
+
+    @staticmethod
+    def _parse_device_sn_list(text):
+        """解析批量输入的设备 SN，并按首次出现顺序去重。"""
+        device_sns = []
+        seen = set()
+        for item in re.split(r"[\s,，;；]+", str(text or "")):
+            device_sn = item.strip()
+            key = device_sn.upper()
+            if device_sn and key not in seen:
+                seen.add(key)
+                device_sns.append(device_sn)
+        return device_sns
+
+    def _occupied_debug_login_count(self):
+        sessions = list(self._sessions.values()) + list(self._closing_sessions.values())
+        return sum(
+            bool(str(getattr(session, "_session_sn", "") or "").strip())
+            for session in sessions
+        )
+
+    def _get_debug_session_tabs_config(self):
+        saved_tabs = []
+        for index in range(self.session_tabs.tabBar().count()):
+            session = self.session_tabs.widget(index)
+            device_sn = str(session.sn_input.text() or "").strip()
+            saved_tabs.append({
+                "sn": device_sn,
+                "title": str(self.session_tabs.tabText(index) or "").strip(),
+            })
+        return saved_tabs[:self.MAX_SESSIONS]
+
+    def _persist_session_tabs(self):
+        if self._session_tab_mode or not hasattr(self, "session_tabs"):
+            return
+        app_config = config_manager.load_app_config()
+        app_config.debug_session_tabs = self._get_debug_session_tabs_config()
+        config_manager.save_app_config(app_config)
+
+    def available_debug_login_slots(self):
+        if self._session_tab_mode:
+            return 0
+        return max(0, self.MAX_SESSIONS - self._occupied_debug_login_count())
+
+    def _update_session_count(self):
+        count = len(self._sessions) + len(self._closing_sessions)
+        if hasattr(self, "add_session_button"):
+            self.add_session_button.setEnabled(count < self.MAX_SESSIONS)
+
+    def add_session_tab(self):
+        if self._session_tab_mode:
+            return
+        if len(self._sessions) + len(self._closing_sessions) >= self.MAX_SESSIONS:
+            self.show_warning("最多同时登录10台设备")
+            return
+        session = self._create_session_tab("", initial_title=f"标签页{self._next_session_label}")
+        self._next_session_label += 1
+        self.session_tabs.setCurrentWidget(session)
+        self._persist_session_tabs()
+        session.sn_input.setFocus()
+
+    def is_environment_busy(self):
+        if self._session_tab_mode:
+            return super().is_environment_busy()
+        sessions = list(self._sessions.values()) + list(self._closing_sessions.values())
+        return any(
+            session.connected or session.connecting or session.canceling_connect or session.command_running
+            for session in sessions
+        ) or bool(self._closing_sessions)
+
+    def _on_session_tab_changed(self, index):
+        current_session = self.session_tabs.widget(index) if index >= 0 else None
+        for session in self._sessions.values():
+            session._set_session_event_filter_active(session is current_session)
+            if session is not current_session:
+                session._hide_history_suggestions()
+        if current_session is not None and hasattr(self, "_shared_controls_layout"):
+            self._bind_shared_controls(current_session)
+        self._update_session_count()
+        QTimer.singleShot(0, self.session_tabs._sync_scroll_indicator)
+
+    def _attach_shared_controls(self, session):
+        """Move command entry and shortcuts into the coordinator-owned shared area."""
+        is_first_shared_session = self._shared_controls_layout.count() == 0
+        if is_first_shared_session:
+            for widget in (session.command_input_frame, session.shortcut_frame):
+                session.command_group.layout().removeWidget(widget)
+                widget.setParent(self._shared_controls_frame)
+                self._shared_controls_layout.addWidget(widget)
+            self._shared_command_widgets = {
+                name: getattr(session, name)
+                for name in (
+                    "command_input_frame", "show_timestamp_checkbox", "command_type_combo",
+                    "command_input", "send_btn", "send_all_toggle", "add_shortcut_btn",
+                    "toggle_shortcut_btn", "shortcut_frame", "shortcut_scroll",
+                    "shortcut_hint_label", "shortcut_container", "shortcut_flow_layout",
+                )
+            }
+            self._shared_shortcut_commands = session.shortcut_commands
+            self._shared_shortcut_collapsed = session.shortcut_collapsed
+        else:
+            for widget in (session.command_input_frame, session.shortcut_frame):
+                session.command_group.layout().removeWidget(widget)
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+            for name, widget in self._shared_command_widgets.items():
+                setattr(session, name, widget)
+            session._command_input_frame = self._shared_command_widgets["command_input_frame"]
+            session._shortcut_frame = self._shared_command_widgets["shortcut_frame"]
+            session.shortcut_commands = self._shared_shortcut_commands
+            session.shortcut_collapsed = self._shared_shortcut_collapsed
+        if is_first_shared_session:
+            session.refresh_shortcut_buttons()
+
+    def _bind_shared_controls(self, session):
+        """Route shared controls to the currently selected device session."""
+        controls = self._shared_command_widgets
+        if getattr(self, "_shared_controls_bound_session", None) is session:
+            return
+        session.shortcut_collapsed = self._shared_shortcut_collapsed
+        previous_session = getattr(self, "_shared_controls_bound_session", None)
+        if previous_session is not None:
+            controls["command_input"].removeEventFilter(previous_session)
+            controls["shortcut_scroll"].viewport().removeEventFilter(previous_session)
+        for name in (
+            "show_timestamp_checkbox", "send_btn", "send_all_toggle", "add_shortcut_btn",
+            "toggle_shortcut_btn",
+        ):
+            widget = controls[name]
+            try:
+                widget.clicked.disconnect()
+            except (TypeError, RuntimeError):
+                pass
+        command_input = controls["command_input"]
+        for signal_name in ("returnPressed", "history_prev_requested", "history_next_requested", "textChanged"):
+            signal = getattr(command_input, signal_name)
+            try:
+                signal.disconnect()
+            except (TypeError, RuntimeError):
+                pass
+        combo = controls["command_type_combo"]
+        try:
+            combo.currentIndexChanged.disconnect()
+        except (TypeError, RuntimeError):
+            pass
+        timestamp = controls["show_timestamp_checkbox"]
+        try:
+            timestamp.toggled.disconnect()
+        except (TypeError, RuntimeError):
+            pass
+        try:
+            controls["shortcut_scroll"].customContextMenuRequested.disconnect()
+            controls["shortcut_container"].customContextMenuRequested.disconnect()
+        except (TypeError, RuntimeError):
+            pass
+
+        command_input.returnPressed.connect(session.on_send_button_clicked)
+        command_input.history_prev_requested.connect(session.on_history_prev_requested_from_input)
+        command_input.history_next_requested.connect(session.on_history_next_requested_from_input)
+        command_input.textChanged.connect(session.on_command_input_text_changed)
+        controls["send_btn"].clicked.connect(session.on_send_button_clicked)
+        controls["send_all_toggle"].toggled.connect(session.on_send_all_toggled)
+        controls["add_shortcut_btn"].clicked.connect(session.on_add_shortcut_clicked)
+        controls["toggle_shortcut_btn"].clicked.connect(session.on_toggle_shortcuts_clicked)
+        combo.currentIndexChanged.connect(session.on_command_type_changed)
+        timestamp.toggled.connect(session.on_show_timestamp_toggled)
+        controls["shortcut_scroll"].customContextMenuRequested.connect(session.on_shortcut_scroll_context_menu)
+        controls["shortcut_container"].customContextMenuRequested.connect(session.on_shortcut_blank_context_menu)
+        session._set_session_event_filter_active(True)
+        command_input.installEventFilter(session)
+        controls["shortcut_scroll"].viewport().installEventFilter(session)
+        self._shared_controls_bound_session = session
+        session.on_command_type_changed()
+        session.console_edit.set_show_timestamps(controls["show_timestamp_checkbox"].isChecked())
+        controls["command_input"].setEnabled(not session.connecting and not session.command_running)
+        controls["command_type_combo"].setEnabled(not session.connecting and not session.command_running)
+        controls["send_all_toggle"].setEnabled(not session.connecting and not session.command_running)
+        session.update_shortcut_controls()
+        session.update_send_button()
+
+    def _dispatch_shared_shortcut(self, method_name, *args):
+        session = self.session_tabs.currentWidget()
+        if session is None:
+            return
+        getattr(session, method_name)(*args)
+
+    def _create_session_tab(self, device_sn, *, initial_title=None):
+        key = device_sn.upper() if device_sn else f"__EMPTY_{id(self)}_{time.monotonic_ns()}"
+        session = DebugPage(self, session_tab=True, session_sn=device_sn)
+        session._session_coordinator_ref = weakref.ref(self)
+        session.download_root = self.download_root
+        session.update_download_path_label()
+        session.status_message.connect(
+            lambda message, message_type, duration, tab_session=session:
+                self.status_message.emit(
+                    f"{tab_session._session_sn}: {message}" if tab_session._session_sn else message,
+                    message_type,
+                    duration,
+                )
+        )
+        session.session_state_changed.connect(
+            lambda state, tab_session=session: self._on_session_state_changed(tab_session, state)
+        )
+
+        self._sessions[key] = session
+        self._attach_shared_controls(session)
+        session._set_send_all_toggle_state(self._send_all_enabled)
+        tab_title = initial_title or device_sn or "标签页"
+        index = self.session_tabs.addTab(session, tab_title)
+        session._session_key = key
+        self.session_tabs.session_tab_bar.add_close_button(index, key)
+        if self.session_tabs.currentWidget() is session:
+            self._bind_shared_controls(session)
+        self._set_session_tab_status(key, "disconnected")
+        self._update_session_count()
+        return session
+
+    def _set_session_tab_status(self, device_sn, state):
+        session = self._sessions.get(device_sn)
+        if session is None:
+            return
+        index = self.session_tabs.indexOf(session)
+        if index < 0:
+            return
+        labels = {
+            "connecting": "连接中",
+            "connected": "已连接",
+            "failed": "连接失败",
+            "disconnected": "已断开",
+        }
+        color_tokens = {
+            "connecting": "status_connecting",
+            "connected": "status_success",
+            "failed": "status_failed",
+            "disconnected": "text_hint",
+        }
+        tab_title = self.session_tabs.tabText(index)
+        self.session_tabs.setTabToolTip(index, f"{tab_title} · {labels.get(state, state)}")
+        self.session_tabs.tabBar().setTabTextColor(index, QColor(t(color_tokens.get(state, "text_hint"))))
+        self.session_tabs.session_tab_bar.set_tab_status(index, state)
+
+    def _on_session_state_changed(self, session, state):
+        index = self.session_tabs.indexOf(session)
+        if index < 0:
+            return
+        if session._session_sn:
+            self.session_tabs.setTabText(index, session._session_sn)
+            QTimer.singleShot(0, self.session_tabs._sync_scroll_indicator)
+        self._set_session_tab_status(session._session_key, state)
+        self._persist_session_tabs()
+
+    def _get_login_credentials(self):
+        seetong_username, seetong_password = get_seetong_account_config()
+        seetong_username = (seetong_username or "").strip()
+        seetong_password = (seetong_password or "").strip()
+        if not seetong_username or not seetong_password:
+            prompt_configure_account(self, account_type="seetong")
+            return None
+
+        env, device_username, device_password = get_account_config()
+        if not device_username or not device_password:
+            prompt_configure_account(self, account_type="device")
+            return None
+        return env, device_username, device_password, seetong_username, seetong_password
+
+    def _connect_device_sns(self, device_sns):
+        if self._session_tab_mode:
+            return
+        device_sns = self._parse_device_sn_list("\n".join(device_sns))
+        if len(device_sns) > self.MAX_SESSIONS:
+            self.show_warning("最多只能同时登录10台设备")
+            return
+        if not device_sns:
+            self.show_warning("请输入设备SN")
+            return
+
+        new_sns = []
+        retry_sessions = []
+        existing_sessions = []
+        blank_assignments = []
+        unused_blank_sessions = [
+            session for session in self._sessions.values()
+            if not session._session_sn and not session.connected and not session.connecting
+        ]
+        for device_sn in device_sns:
+            key = device_sn.upper()
+            if any(session._session_sn.upper() == key for session in self._closing_sessions.values()):
+                self.show_info(f"设备 {device_sn} 正在关闭，请稍后重试")
+                continue
+            session = next(
+                (candidate for candidate in self._sessions.values() if candidate._session_sn.upper() == key),
+                None,
+            )
+            if session is None:
+                if unused_blank_sessions:
+                    session = unused_blank_sessions.pop(0)
+                    existing_sessions.append((session._session_key, session))
+                    blank_assignments.append((device_sn, session))
+                else:
+                    new_sns.append(device_sn)
+            else:
+                existing_sessions.append((session._session_key, session))
+                if not session.connected and not session.connecting:
+                    retry_sessions.append((device_sn, session))
+
+        current_login_count = self._occupied_debug_login_count()
+        requested_new_count = len(blank_assignments) + len(new_sns)
+        if current_login_count + requested_new_count > self.MAX_SESSIONS:
+            remaining = max(0, self.MAX_SESSIONS - current_login_count)
+            self.show_warning(
+                f"调试页还能登录 {remaining} 台设备，请在调试页关闭标签"
+            )
+            return
+
+        needs_connection = bool(new_sns or retry_sessions or blank_assignments)
+        credentials = self._get_login_credentials() if needs_connection else None
+        if needs_connection and credentials is None:
+            return
+
+        for device_sn, session in blank_assignments:
+            session._session_sn = device_sn
+            session.sn_input.blockSignals(True)
+            session.sn_input.setText(device_sn)
+            session.sn_input.blockSignals(False)
+            index = self.session_tabs.indexOf(session)
+            if index >= 0:
+                self.session_tabs.setTabText(index, device_sn)
+            retry_sessions.append((device_sn, session))
+
+        first_session = existing_sessions[0][1] if existing_sessions else None
+        for device_sn, session in retry_sessions:
+            session._begin_connection(device_sn, *credentials)
+
+        for device_sn in new_sns:
+            session = self._create_session_tab(device_sn)
+            first_session = first_session or session
+            session._begin_connection(device_sn, *credentials)
+
+        if first_session is not None:
+            index = self.session_tabs.indexOf(first_session)
+            if index >= 0:
+                self.session_tabs.setCurrentIndex(index)
+        self._update_session_count()
+        self._persist_session_tabs()
+
+    def close_session_tab(self, device_sn):
+        key = str(device_sn or "").strip().upper()
+        session = self._sessions.pop(key, None)
+        if session is None:
+            return
+
+        session._session_closing = True
+        session._set_session_event_filter_active(False)
+        session._hide_history_suggestions()
+        session.pending_target_sn = ""
+        session._pending_console_commands.clear()
+        session._pending_console_command_broadcasts.clear()
+        session._pending_console_command_sources.clear()
+        session._pending_console_input = ""
+        session._pending_auto_open_download_paths.clear()
+        session._pending_output_entries.clear()
+        session._pending_stream_log_entries.clear()
+        session._output_flush_timer.stop()
+        session._stream_log_flush_timer.stop()
+        session.console_edit._copy_feedback_timer.stop()
+        index = self.session_tabs.indexOf(session)
+        if index >= 0:
+            self.session_tabs.removeTab(index)
+            QTimer.singleShot(0, self.session_tabs._sync_scroll_indicator)
+        if self.session_tabs.tabBar().count() == 0:
+            self._next_session_label = 2
+            self._create_session_tab("", initial_title="标签页")
+        self._persist_session_tabs()
+        self._closing_sessions[key] = session
+
+        thread = session.worker_thread
+        self._closing_session_threads[thread] = (key, session)
+        thread.finished.connect(self._on_session_worker_finished)
+        try:
+            session.worker.shutdown()
+        except Exception:
+            pass
+        thread.quit()
+        if not thread.isRunning():
+            self._finish_session_close(key, session)
+        self._update_session_count()
+
+    def _on_session_worker_finished(self):
+        thread = self.sender()
+        closing = self._closing_session_threads.pop(thread, None)
+        if closing is not None:
+            self._finish_session_close(*closing)
+
+    def _finish_session_close(self, device_sn, session):
+        key = str(device_sn).upper()
+        if self._closing_sessions.get(key) is not session:
+            return
+        self._closing_sessions.pop(key, None)
+        session.deleteLater()
+        self._update_session_count()
+
+    def _shutdown_all_sessions(self):
+        sessions = list(self._sessions.values()) + list(self._closing_sessions.values())
+        for session in sessions:
+            session._session_closing = True
+            session._set_session_event_filter_active(False)
+            try:
+                session.worker.shutdown()
+            except Exception:
+                pass
+        for session in sessions:
+            session.worker_thread.quit()
+        deadline = time.monotonic() + 3
+        for session in sessions:
+            remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+            session.worker_thread.wait(remaining_ms)
 
     def init_ui(self):
         page_layout = QVBoxLayout(self)
         page_layout.setContentsMargins(5, 5, 5, 5)
         page_layout.setSpacing(2)
 
-        self.connect_group = QGroupBox("连接")
+        self.debug_content_frame = QFrame()
+        self.debug_content_frame.setObjectName("debugContentFrame")
+        self.debug_content_frame.setStyleSheet(
+            f"QFrame#debugContentFrame {{ border: 1px solid {t('border')}; "
+            "border-radius: 4px; background: transparent; }"
+        )
+        content_layout = QVBoxLayout(self.debug_content_frame)
+        content_layout.setContentsMargins(8, 6, 8, 8)
+        content_layout.setSpacing(4)
+
+        self.connect_group = QGroupBox()
         self.connect_group.setStyleSheet(self._get_compact_group_box_stylesheet())
         connect_layout = QVBoxLayout(self.connect_group)
-        connect_layout.setContentsMargins(8, 8, 4, 4)
+        connect_layout.setContentsMargins(4, 2, 4, 2)
         connect_layout.setSpacing(4)
 
         connect_frame = QFrame()
@@ -1309,9 +2155,16 @@ class DebugPage(BasePage):
         self.connect_btn.setFixedSize(72, 28)
         self.connect_btn.setIconSize(QSize(16, 16))
 
+        self.clear_console_button = QPushButton("清空窗口")
+        self.clear_console_button.setFixedSize(82, 28)
+        self.clear_console_button.setCursor(Qt.PointingHandCursor)
+        self.clear_console_button.setToolTip("清空交互窗口内容")
+        self.clear_console_button.clicked.connect(self.on_console_clear_requested)
+
         login_panel_layout.addWidget(sn_label)
         login_panel_layout.addWidget(self.sn_input, 1)
         login_panel_layout.addWidget(self.connect_btn)
+        login_panel_layout.addWidget(self.clear_console_button)
 
         download_panel = QFrame()
         download_panel.setFrameShape(QFrame.NoFrame)
@@ -1342,34 +2195,15 @@ class DebugPage(BasePage):
 
         connect_frame_layout.addWidget(login_panel, 1)
         connect_frame_layout.addWidget(download_panel, 1)
+        if self._session_tab_mode:
+            download_panel.hide()
         connect_layout.addWidget(connect_frame)
 
         self.command_group = QGroupBox()
         self.command_group.setStyleSheet(self._get_compact_group_box_stylesheet())
         command_layout = QVBoxLayout(self.command_group)
-        command_layout.setContentsMargins(8, 6, 8, 8)
+        command_layout.setContentsMargins(4, 2, 4, 2)
         command_layout.setSpacing(4)
-
-        command_header = QHBoxLayout()
-        command_header.setContentsMargins(0, 0, 0, 0)
-        command_header.setSpacing(8)
-
-        command_title_label = QLabel("交互")
-        command_title_label.setStyleSheet(f"color: {t('text_primary')}; font-weight: 600;")
-
-        command_hint_label = QLabel("交互窗口卡顿时清空窗口")
-        command_hint_label.setStyleSheet(f"color: {t('text_hint')};")
-
-        self.clear_console_button = QPushButton("清空窗口")
-        self.clear_console_button.setFixedHeight(24)
-        self.clear_console_button.setCursor(Qt.PointingHandCursor)
-        self.clear_console_button.setToolTip("清空交互窗口内容")
-
-        command_header.addWidget(command_title_label)
-        command_header.addWidget(command_hint_label)
-        command_header.addStretch(1)
-        command_header.addWidget(self.clear_console_button)
-        command_layout.addLayout(command_header)
 
         self.console_edit = DebugConsoleEdit()
         self.console_edit.setStyleSheet(self._get_console_stylesheet())
@@ -1380,12 +2214,12 @@ class DebugPage(BasePage):
         self.console_edit.copy_succeeded.connect(lambda: self.show_success("复制成功", 1000))
         self.console_edit.console_commands_pasted.connect(self.on_console_commands_pasted)
         self.console_edit.input_text_changed.connect(self.on_console_input_text_changed)
-        self.clear_console_button.clicked.connect(self.on_console_clear_requested)
         self.console_edit.installEventFilter(self)
         command_layout.addWidget(self.console_edit, 1)
 
         command_input_frame = QFrame()
         self._apply_plain_toolbar_style(command_input_frame)
+        self.command_input_frame = command_input_frame
         self._command_input_frame = command_input_frame
         command_input_frame.setFixedHeight(34)
         command_input_layout = QHBoxLayout(command_input_frame)
@@ -1424,11 +2258,21 @@ class DebugPage(BasePage):
         self.send_btn.setToolTip("发送命令")
         self.send_btn.clicked.connect(self.on_send_button_clicked)
 
+        self.send_all_toggle = QPushButton()
+        self.send_all_toggle.setObjectName("debugSendAllToggle")
+        self.send_all_toggle.setCheckable(True)
+        self.send_all_toggle.setChecked(False)
+        self.send_all_toggle.setFixedSize(32, 28)
+        self.send_all_toggle.setIconSize(QSize(18, 18))
+        self.send_all_toggle.toggled.connect(self.on_send_all_toggled)
+        self._update_send_all_toggle_icon(False)
+
         self.add_shortcut_btn = QPushButton()
         self.add_shortcut_btn.setFixedSize(28, 28)
         self.add_shortcut_btn.setIcon(QIcon(":/icons/common/add.png"))
         self.add_shortcut_btn.setIconSize(QSize(16, 16))
         self.add_shortcut_btn.setToolTip("添加到快捷方式")
+        self.add_shortcut_btn.setStyleSheet(self._get_add_button_stylesheet())
         self.add_shortcut_btn.clicked.connect(self.on_add_shortcut_clicked)
 
         self.toggle_shortcut_btn = QPushButton()
@@ -1442,6 +2286,7 @@ class DebugPage(BasePage):
         command_input_layout.addWidget(self.command_type_combo)
         command_input_layout.addWidget(self.command_input, 1)
         command_input_layout.addWidget(self.send_btn)
+        command_input_layout.addWidget(self.send_all_toggle)
         command_input_layout.addWidget(self.add_shortcut_btn)
         command_input_layout.addWidget(self.toggle_shortcut_btn)
         command_layout.addWidget(command_input_frame, 0)
@@ -1461,6 +2306,7 @@ class DebugPage(BasePage):
         self.shortcut_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.shortcut_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.shortcut_scroll.setStyleSheet(StyleManager.get_SCROLL_AREA())
+        self.shortcut_scroll.viewport().installEventFilter(self)
         self.shortcut_scroll.setContextMenuPolicy(Qt.CustomContextMenu)
         self.shortcut_scroll.customContextMenuRequested.connect(self.on_shortcut_scroll_context_menu)
         self.shortcut_scroll.viewport().setContextMenuPolicy(Qt.CustomContextMenu)
@@ -1485,20 +2331,32 @@ class DebugPage(BasePage):
         shortcut_layout.addWidget(self.shortcut_scroll)
         command_layout.addWidget(self.shortcut_frame, 0)
 
-        page_layout.addWidget(self.connect_group, 0)
-        page_layout.addWidget(self.command_group, 1)
+        content_layout.addWidget(self.connect_group, 0)
+        content_layout.addWidget(self.command_group, 1)
+        page_layout.addWidget(self.debug_content_frame, 1)
 
         self.history_popup = HistorySuggestionPopup(self)
         self.history_popup.command_clicked.connect(self.on_history_popup_command_clicked)
         self.history_popup.delete_requested.connect(self.on_history_popup_delete_requested)
-        app = QApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
+        if not self._session_tab_mode:
+            self._set_session_event_filter_active(True)
 
         self.on_command_type_changed()
         self.update_send_button()
         self._hide_history_suggestions()
         self.update_connect_button()
+
+    def _set_session_event_filter_active(self, active):
+        if not self._session_tab_mode:
+            return
+        app = QApplication.instance()
+        if app is None or self._history_event_filter_installed == bool(active):
+            return
+        if active:
+            app.installEventFilter(self)
+        else:
+            app.removeEventFilter(self)
+        self._history_event_filter_installed = bool(active)
 
     def _apply_plain_toolbar_style(self, frame):
         """工具条容器不显示外层边框。"""
@@ -1513,11 +2371,10 @@ class DebugPage(BasePage):
             color: {t('text_primary')};
             font-size: 12px;
             font-weight: bold;
-            border: 1px solid {t('border')};
-            border-radius: 4px;
-            margin-top: 6px;
+            border: none;
+            margin-top: 2px;
             margin-bottom: 4px;
-            padding-top: 4px;
+            padding-top: 0px;
             background-color: transparent;
         }}
         QGroupBox::title {{
@@ -1525,6 +2382,97 @@ class DebugPage(BasePage):
             subcontrol-position: top left;
             left: 10px;
             padding: 0 5px;
+        }}
+        """
+
+    @staticmethod
+    def _get_session_tabs_stylesheet():
+        return f"""
+        QWidget#debugSessionTabs {{
+            background-color: {t('bg_dark')};
+            border: none;
+        }}
+        QScrollArea#debugSessionTabScrollArea {{
+            background-color: {t('bg_dark')};
+            border: none;
+        }}
+        QStackedWidget#debugSessionStack {{
+            background-color: {t('bg_dark')};
+        }}
+        QTabBar#debugSessionTabBar {{
+            background-color: {t('bg_dark')};
+        }}
+        QTabBar#debugSessionTabBar::tab {{
+            color: {t('text_secondary')};
+            background-color: {t('bg_mid')};
+            border: 1px solid {t('border')};
+            border-bottom: 1px solid {t('border')};
+            border-top-left-radius: 4px;
+            border-top-right-radius: 4px;
+            padding: 5px 2px 5px 5px;
+            min-height: 20px;
+            margin-right: 3px;
+        }}
+        QTabBar#debugSessionTabBar::tab:selected {{
+            color: {t('text_primary')};
+            background-color: {t('bg_dark')};
+            border-bottom-color: {t('bg_dark')};
+        }}
+        QTabBar#debugSessionTabBar::tab:hover:!selected {{
+            color: {t('text_primary')};
+            background-color: {t('bg_hover')};
+        }}
+        """
+
+    @staticmethod
+    def _get_session_tab_action_stylesheet(state="disconnected", show_close=False):
+        color_tokens = {
+            "connecting": "text_hint",
+            "connected": "status_success",
+            "failed": "status_failed",
+            "disconnected": "text_hint",
+        }
+        color = t("text_secondary") if show_close else t(color_tokens.get(state, "text_hint"))
+        font_size = 12 if show_close else 9
+        return f"""
+        QToolButton#debugSessionCloseButton {{
+            color: {color};
+            background-color: transparent;
+            border: 1px solid transparent;
+            border-radius: 3px;
+            padding: 0px;
+            font-size: {font_size}px;
+        }}
+        QToolButton#debugSessionCloseButton:hover {{
+            color: {t('text_primary')};
+            background-color: {t('bg_hover')};
+            border-color: {t('border_hover')};
+        }}
+        QToolButton#debugSessionCloseButton:disabled {{
+            color: {t('text_disabled')};
+            background-color: transparent;
+            border-color: transparent;
+        }}
+        """
+
+    @staticmethod
+    def _get_add_button_stylesheet():
+        return f"""
+        QPushButton {{
+            color: {t('text_primary')};
+            background-color: {t('bg_mid')};
+            border: 1px solid {t('border')};
+            border-radius: 3px;
+            padding: 0px;
+        }}
+        QPushButton:hover {{
+            background-color: {t('bg_hover')};
+            border-color: {t('border_hover')};
+        }}
+        QPushButton:disabled {{
+            color: {t('text_disabled')};
+            background-color: {t('bg_mid')};
+            border-color: {t('border')};
         }}
         """
 
@@ -1552,6 +2500,13 @@ class DebugPage(BasePage):
         self.worker_thread.start()
 
     def eventFilter(self, watched, event):
+        if (
+            hasattr(self, "shortcut_scroll")
+            and watched is self.shortcut_scroll.viewport()
+            and event.type() == QEvent.Resize
+        ):
+            self._schedule_shortcut_area_geometry_refresh()
+
         if self.history_popup is not None and self.history_popup.isVisible():
             if event.type() == QEvent.MouseButtonPress:
                 if self._should_hide_history_popup_on_click(watched, event):
@@ -1568,11 +2523,29 @@ class DebugPage(BasePage):
 
     def on_page_show(self):
         self.show_info("调试页面")
-        self.refresh_shortcut_area_geometry()
+        if self._session_tab_mode:
+            self._schedule_shortcut_area_geometry_refresh()
+            self._set_session_event_filter_active(True)
+        else:
+            current_session = self.session_tabs.currentWidget()
+            if current_session is not None:
+                current_session._set_session_event_filter_active(True)
+
+    def on_page_hide(self):
+        if self._session_tab_mode:
+            self._set_session_event_filter_active(False)
+            self._hide_history_suggestions()
+            return
+        for session in self._sessions.values():
+            session._set_session_event_filter_active(False)
+            session._hide_history_suggestions()
 
     def load_config(self):
         app_config = config_manager.load_app_config()
-        self.sn_input.setText((app_config.last_debug_sn or "").strip())
+        if self._session_tab_mode:
+            self.sn_input.blockSignals(True)
+            self.sn_input.setText(self._session_sn)
+            self.sn_input.blockSignals(False)
         self.download_root = self._normalize_download_root(app_config.debug_download_path)
         self.update_download_path_label()
         if not app_config.debug_shortcuts_initialized:
@@ -1589,24 +2562,39 @@ class DebugPage(BasePage):
             for normalized in [self._normalize_display_command(cmd)]
             if normalized
         ]
+        history_key = self._session_sn.upper()
+        configured_history = (
+            app_config.debug_command_history_by_sn.get(history_key, app_config.debug_command_history)
+            if self._session_tab_mode
+            else app_config.debug_command_history
+        )
         self.command_history = [
             normalized
-            for cmd in app_config.debug_command_history[:self.MAX_HISTORY]
+            for cmd in configured_history[:self.MAX_HISTORY]
             if cmd.strip()
             for normalized in [self._normalize_history_command(cmd)]
             if normalized
         ]
         self.history_index = None
         self.history_draft = ""
-        self.refresh_shortcut_buttons()
+        if self._session_tab_mode:
+            self.refresh_shortcut_buttons()
 
     def save_config(self):
         app_config = config_manager.load_app_config()
-        app_config.last_debug_sn = self.sn_input.text().strip()
         app_config.debug_download_path = self.download_root
-        app_config.debug_shortcuts = self.shortcut_commands[:self.MAX_SHORTCUTS]
-        app_config.debug_shortcuts_initialized = True
-        app_config.debug_command_history = self.command_history[-self.MAX_HISTORY:]
+        if self._session_tab_mode:
+            app_config.debug_shortcuts = self.shortcut_commands[:self.MAX_SHORTCUTS]
+            app_config.debug_shortcuts_initialized = True
+            coordinator = DebugPage._get_session_coordinator(self)
+            if coordinator is not None:
+                app_config.debug_session_tabs = coordinator._get_debug_session_tabs_config()
+            if self._session_sn.strip():
+                history_by_sn = dict(app_config.debug_command_history_by_sn)
+                history_by_sn[self._session_sn.upper()] = self.command_history[-self.MAX_HISTORY:]
+                app_config.debug_command_history_by_sn = history_by_sn
+        else:
+            app_config.debug_session_tabs = self._get_debug_session_tabs_config()
         config_manager.save_app_config(app_config)
 
     def _normalize_history_command(self, command):
@@ -1633,6 +2621,10 @@ class DebugPage(BasePage):
         self.save_config()
 
     def connect_to_device_sn(self, sn: str):
+        if not self._session_tab_mode:
+            self._connect_device_sns([sn])
+            return
+
         sn = (sn or "").strip()
         if not sn:
             self.show_warning("设备SN为空，无法连接")
@@ -1656,7 +2648,14 @@ class DebugPage(BasePage):
 
         self._start_pending_connect()
 
+    def connect_to_device_sns(self, sns):
+        if not self._session_tab_mode:
+            self._connect_device_sns(sns)
+
     def _start_pending_connect(self):
+        if self._session_closing:
+            self.pending_target_sn = ""
+            return
         target_sn = (self.pending_target_sn or "").strip()
         if not target_sn or self.connected or self.connecting:
             return
@@ -1666,11 +2665,15 @@ class DebugPage(BasePage):
         self.on_connect_button_clicked()
 
     def _schedule_pending_connect(self):
-        if not (self.pending_target_sn or "").strip():
+        if self._session_closing or not (self.pending_target_sn or "").strip():
             return
         QTimer.singleShot(self.PENDING_RECONNECT_DELAY_MS, self._start_pending_connect)
 
     def on_environment_changed(self, env):
+        if not self._session_tab_mode:
+            for device_sn in list(self._sessions):
+                self.close_session_tab(device_sn)
+            return
         self.current_context = {}
         self.pending_target_sn = ''
         self.on_console_clear_requested()
@@ -1701,9 +2704,48 @@ class DebugPage(BasePage):
             prompt_configure_account(self, account_type="device")
             return
 
+        self._begin_connection(
+            sn,
+            env,
+            device_username,
+            device_password,
+            seetong_username,
+            seetong_password,
+        )
+
+    def _begin_connection(
+        self,
+        sn,
+        env,
+        device_username,
+        device_password,
+        seetong_username,
+        seetong_password,
+    ):
+        self._session_sn = str(sn or "").strip()
+        if self._session_tab_mode:
+            app_config = config_manager.load_app_config()
+            commands = app_config.debug_command_history_by_sn.get(
+                self._session_sn.upper(), app_config.debug_command_history
+            )
+            self.command_history = [
+                normalized
+                for command in commands[-self.MAX_HISTORY:]
+                if command.strip()
+                for normalized in [self._normalize_history_command(command)]
+                if normalized
+            ]
+            self.history_index = None
+            self.history_draft = ""
+        self.sn_input.blockSignals(True)
+        self.sn_input.setText(self._session_sn)
+        self.sn_input.blockSignals(False)
+        self.pending_target_sn = ""
         self.set_connecting_state(True)
         self.append_output("开始连接...")
         self.worker.prepare_connect()
+        self._session_state = "connecting"
+        self.session_state_changed.emit(self._session_state)
         self.request_connect.emit(
             sn,
             env,
@@ -1724,6 +2766,10 @@ class DebugPage(BasePage):
             return
         self.download_root = self._normalize_download_root(selected_dir)
         self.update_download_path_label()
+        if not self._session_tab_mode:
+            for session in self._sessions.values():
+                session.download_root = self.download_root
+                session.update_download_path_label()
         self.save_config()
 
     def open_download_directory(self):
@@ -1732,7 +2778,16 @@ class DebugPage(BasePage):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
 
     def update_download_path_label(self):
-        self.download_path_label.setText(self.download_root)
+        label_width = self.download_path_label.width()
+        if label_width <= 0:
+            label_width = 190
+        path_metrics = QFontMetrics(self.download_path_label.font())
+        display_path = path_metrics.elidedText(
+            self.download_root,
+            Qt.ElideMiddle,
+            max(0, label_width - 14),
+        )
+        self.download_path_label.setText(display_path)
         self.download_path_label.setToolTip(f"{self.download_root}\n双击打开目录")
 
     def _update_timestamp_toggle_icon(self, checked: bool):
@@ -1768,6 +2823,8 @@ class DebugPage(BasePage):
         self.connecting = False
         self.canceling_connect = False
         self.current_context = {}
+        self._session_state = "disconnected"
+        self.session_state_changed.emit(self._session_state)
         self.sn_input.setEnabled(True)
         self.console_edit.set_input_enabled(False)
         self.console_edit.set_input_locked(False)
@@ -1799,6 +2856,10 @@ class DebugPage(BasePage):
             self.console_edit.set_current_input(trailing_input)
             return
         self._pending_console_commands = list(commands[1:])
+        self._pending_console_command_broadcasts = [
+            DebugPage._is_send_all_enabled(self)
+        ] * len(self._pending_console_commands)
+        self._pending_console_command_sources = ["console"] * len(self._pending_console_commands)
         self._pending_console_input = trailing_input
         self._submit_command(commands[0], source="console")
 
@@ -1829,14 +2890,63 @@ class DebugPage(BasePage):
 
     def on_toggle_shortcuts_clicked(self):
         self.shortcut_collapsed = not self.shortcut_collapsed
+        coordinator = DebugPage._get_session_coordinator(self)
+        if coordinator is not None:
+            coordinator._shared_shortcut_collapsed = self.shortcut_collapsed
         self.shortcut_frame.setVisible(not self.shortcut_collapsed)
         self.toggle_shortcut_btn.setToolTip("展开快捷方式" if self.shortcut_collapsed else "收起快捷方式")
         if not self.shortcut_collapsed:
-            self.refresh_shortcut_area_geometry()
+            self._schedule_shortcut_area_geometry_refresh()
 
     def on_show_timestamp_toggled(self, checked):
         self._update_timestamp_toggle_icon(checked)
         self.console_edit.set_show_timestamps(checked)
+
+    def on_send_all_toggled(self, checked):
+        coordinator = DebugPage._get_session_coordinator(self)
+        if coordinator is None:
+            self._set_send_all_toggle_state(checked)
+            return
+
+        coordinator._send_all_enabled = bool(checked)
+        for session in coordinator._sessions.values():
+            session._set_send_all_toggle_state(checked)
+
+    def _set_send_all_toggle_state(self, checked):
+        toggle = self.send_all_toggle
+        previous_blocked = toggle.blockSignals(True)
+        toggle.setChecked(bool(checked))
+        toggle.blockSignals(previous_blocked)
+        self._update_send_all_toggle_icon(checked)
+
+    def _update_send_all_toggle_icon(self, checked):
+        icon_name = "send_all_on.png" if checked else "send_all_off.png"
+        self.send_all_toggle.setIcon(QIcon(f":/icons/common/{icon_name}"))
+        self.send_all_toggle.setToolTip(
+            "已开启：命令和快捷方式发送到所有已登录窗口"
+            if checked
+            else "关闭：命令和快捷方式仅发送到当前窗口"
+        )
+
+    def _is_send_all_enabled(self):
+        if not getattr(self, "_session_tab_mode", False):
+            return False
+        coordinator = DebugPage._get_session_coordinator(self)
+        if coordinator is not None:
+            return bool(coordinator._send_all_enabled)
+        toggle = getattr(self, "send_all_toggle", None)
+        return bool(toggle is not None and toggle.isChecked())
+
+    @staticmethod
+    def _get_session_coordinator(session):
+        coordinator_ref = getattr(
+            session,
+            "_session_coordinator_ref",
+            getattr(session, "_session_coordinator", None),
+        )
+        if isinstance(coordinator_ref, weakref.ReferenceType):
+            return coordinator_ref()
+        return coordinator_ref
 
     def on_command_type_changed(self):
         self.command_type_prefix = self.current_command_prefix()
@@ -1845,7 +2955,6 @@ class DebugPage(BasePage):
         )
 
     def on_shortcut_clicked(self, command):
-        self.command_input.setText(command)
         self._submit_command(command, source="shortcut")
 
     def on_delete_shortcut_clicked(self, command):
@@ -2074,7 +3183,11 @@ class DebugPage(BasePage):
             cursor_rect = self.console_edit.cursorRect()
             popup_origin = cursor_rect.bottomLeft() + QPoint(0, 4)
             return self.console_edit.viewport().mapTo(self, popup_origin)
-        return self.command_input.mapTo(self, QPoint(0, self.command_input.height() + 2))
+        # The command input is shared outside this session widget.
+        global_pos = self.command_input.mapToGlobal(
+            QPoint(0, self.command_input.height() + 2)
+        )
+        return self.mapFromGlobal(global_pos)
 
     def _history_popup_available_width(self, context):
         if context == "console":
@@ -2232,17 +3345,24 @@ class DebugPage(BasePage):
         self.history_index = None
         return self.history_draft
 
-    def _submit_command(self, command, source="input", record_history=True):
+    def _submit_command(self, command, source="input", record_history=True, broadcast=True):
         if not self.connected:
             self.show_warning("请先登录设备")
             return
 
+        should_broadcast = (
+            broadcast
+            and source in {"console", "input", "shortcut"}
+            and DebugPage._is_send_all_enabled(self)
+        )
         raw_command = command if command is not None else ""
         if source == "console":
             commands = self._split_console_command_batch(raw_command)
             if len(commands) > 1:
                 commands = [line for line in commands if self._normalize_display_command(line)]
                 self._pending_console_commands = commands[1:]
+                self._pending_console_command_broadcasts = [should_broadcast] * len(commands[1:])
+                self._pending_console_command_sources = [source] * len(commands[1:])
                 raw_command = commands[0] if commands else ""
         command = self._normalize_display_command(raw_command)
         if not command and source == "console":
@@ -2252,6 +3372,9 @@ class DebugPage(BasePage):
 
         if not command:
             return
+
+        if should_broadcast:
+            self._broadcast_command_to_sessions(command, record_history)
 
         backend_command = self._build_backend_command(command)
         self._hide_history_suggestions()
@@ -2264,8 +3387,10 @@ class DebugPage(BasePage):
         self.command_running = True
         should_freeze_command_bar = source != "console"
         if should_freeze_command_bar:
+            self._command_bar_disabled_for_command = True
             self.command_input.setEnabled(False)
             self.command_type_combo.setEnabled(False)
+            self.send_all_toggle.setEnabled(False)
             self.add_shortcut_btn.setEnabled(False)
             self.toggle_shortcut_btn.setEnabled(False)
             self.update_send_button()
@@ -2281,6 +3406,26 @@ class DebugPage(BasePage):
         )
         if source != "auto":
             self.command_input.clear()
+
+    def _broadcast_command_to_sessions(self, command, record_history):
+        coordinator = DebugPage._get_session_coordinator(self)
+        if coordinator is None:
+            return
+
+        for session in tuple(coordinator._sessions.values()):
+            if session is self or not session.connected or session._session_closing:
+                continue
+            if session.command_running or session._pending_console_commands:
+                session._pending_console_commands.append(command)
+                session._pending_console_command_broadcasts.append(False)
+                session._pending_console_command_sources.append("auto")
+                continue
+            session._submit_command(
+                command,
+                source="auto",
+                record_history=record_history,
+                broadcast=False,
+            )
 
     @staticmethod
     def _split_console_command_batch(command):
@@ -2318,6 +3463,8 @@ class DebugPage(BasePage):
     def on_connected(self, context):
         self.connected = True
         self.connecting = False
+        self._session_state = "connected"
+        self.session_state_changed.emit(self._session_state)
         self.pending_target_sn = ""
         self.current_context = context
         self.sn_input.setText(context.get("sn", self.sn_input.text().strip()))
@@ -2339,6 +3486,8 @@ class DebugPage(BasePage):
         failure_message = self._format_connect_result_message("连接失败", detail=message)
         self.connected = False
         self.connecting = False
+        self._session_state = "failed"
+        self.session_state_changed.emit(self._session_state)
         self.current_context = {}
         self._pending_stream_log_state = None
         self._last_command_failed = False
@@ -2361,10 +3510,14 @@ class DebugPage(BasePage):
                 disconnected_message += f" {sn}"
         self.connected = False
         self.connecting = False
+        self._session_state = "disconnected"
+        self.session_state_changed.emit(self._session_state)
         self.command_running = False
         self._executing_command = ""
         self._executing_backend_command = ""
         self._pending_console_commands = []
+        self._pending_console_command_broadcasts = []
+        self._pending_console_command_sources = []
         self._pending_console_input = ""
         self.current_context = {}
         self._stream_log_active = False
@@ -2376,6 +3529,9 @@ class DebugPage(BasePage):
         self._output_flush_timer.stop()
         self._stream_log_flush_timer.stop()
         self.sn_input.setEnabled(True)
+        if hasattr(self, "send_all_toggle"):
+            self.send_all_toggle.setEnabled(True)
+        self._command_bar_disabled_for_command = False
         self.update_connect_button()
         self.console_edit.set_input_enabled(False)
         self.console_edit.set_input_locked(False)
@@ -2414,9 +3570,29 @@ class DebugPage(BasePage):
             self._flush_pending_output()
             self._flush_pending_stream_logs()
             next_command = self._pending_console_commands.pop(0)
-            self._submit_command(next_command, source="console")
+            broadcast_queue = getattr(self, "_pending_console_command_broadcasts", [])
+            next_broadcast = (
+                broadcast_queue.pop(0)
+                if broadcast_queue
+                else False
+            )
+            source_queue = getattr(self, "_pending_console_command_sources", [])
+            next_source = (
+                source_queue.pop(0)
+                if source_queue
+                else "console"
+            )
+            self._submit_command(
+                next_command,
+                source=next_source,
+                broadcast=next_broadcast,
+            )
             return
         self._pending_console_commands.clear()
+        if hasattr(self, "_pending_console_command_broadcasts"):
+            self._pending_console_command_broadcasts.clear()
+        if hasattr(self, "_pending_console_command_sources"):
+            self._pending_console_command_sources.clear()
         if self.connected:
             pending_console_input = self._pending_console_input
             self._pending_console_input = ""
@@ -2426,11 +3602,18 @@ class DebugPage(BasePage):
                 self.console_edit.set_input_locked_quietly(False)
             if pending_console_input:
                 self.console_edit.set_current_input(pending_console_input)
-            if self.last_command_source != "console":
+            if getattr(
+                self,
+                "_command_bar_disabled_for_command",
+                getattr(self, "last_command_source", "input") != "console",
+            ):
                 self.command_input.setEnabled(True)
                 self.command_type_combo.setEnabled(True)
+                if hasattr(self, "send_all_toggle"):
+                    self.send_all_toggle.setEnabled(True)
                 self.update_shortcut_controls()
                 self.update_send_button()
+                self._command_bar_disabled_for_command = False
             if self.last_command_source in ("console", "auto"):
                 self.console_edit.setFocus(Qt.OtherFocusReason)
             else:
@@ -2488,7 +3671,7 @@ class DebugPage(BasePage):
 
     def _should_auto_open_downloads_for_current_command(self):
         source = str(self.last_command_source or "").strip().lower()
-        if source not in {"console", "input"}:
+        if source not in {"console", "input", "shortcut", "auto"}:
             return False
         return self._is_download_command(self._executing_backend_command)
 
@@ -2635,10 +3818,16 @@ class DebugPage(BasePage):
         return command
 
     def refresh_shortcut_buttons(self):
+        coordinator = DebugPage._get_session_coordinator(self)
+        if coordinator is not None and hasattr(coordinator, "_shared_shortcut_commands"):
+            coordinator._shared_shortcut_commands = self.shortcut_commands
+            for session in coordinator._sessions.values():
+                session.shortcut_commands = self.shortcut_commands
         while self.shortcut_flow_layout.count() > 0:
             item = self.shortcut_flow_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()
                 widget.deleteLater()
 
         for command in self.shortcut_commands:
@@ -2651,18 +3840,50 @@ class DebugPage(BasePage):
                 )
             )
             btn.setToolTip(f"{command}\n左键发送，拖动可排序，右键可编辑或删除")
-            btn.clicked.connect(lambda checked=False, cmd=command: self.on_shortcut_clicked(cmd))
             btn.setContextMenuPolicy(Qt.CustomContextMenu)
-            btn.customContextMenuRequested.connect(
-                lambda pos, widget=btn, cmd=command: self.show_shortcut_context_menu(widget, pos, cmd)
-            )
-            btn.reorder_requested.connect(self.on_shortcut_reorder_requested)
+            if coordinator is None:
+                btn.clicked.connect(lambda checked=False, cmd=command: self.on_shortcut_clicked(cmd))
+                btn.customContextMenuRequested.connect(
+                    lambda pos, widget=btn, cmd=command: self.show_shortcut_context_menu(widget, pos, cmd)
+                )
+                btn.reorder_requested.connect(self.on_shortcut_reorder_requested)
+            else:
+                coordinator_ref = weakref.ref(coordinator)
+                btn.clicked.connect(
+                    lambda checked=False, cmd=command, owner_ref=coordinator_ref:
+                        owner_ref() and owner_ref()._dispatch_shared_shortcut("on_shortcut_clicked", cmd)
+                )
+                btn.customContextMenuRequested.connect(
+                    lambda pos, widget=btn, cmd=command, owner_ref=coordinator_ref:
+                        owner_ref() and owner_ref()._dispatch_shared_shortcut(
+                            "show_shortcut_context_menu", widget, pos, cmd
+                        )
+                )
+                btn.reorder_requested.connect(
+                    lambda dragged, target, owner_ref=coordinator_ref:
+                        owner_ref() and owner_ref()._dispatch_shared_shortcut(
+                            "on_shortcut_reorder_requested", dragged, target
+                        )
+                )
             btn.setStyleSheet(self._get_shortcut_button_stylesheet())
             self.shortcut_flow_layout.addWidget(btn)
 
         self.update_shortcut_controls()
+        self._schedule_shortcut_area_geometry_refresh()
+
+    def _schedule_shortcut_area_geometry_refresh(self):
+        if (
+            not hasattr(self, "shortcut_scroll")
+            or getattr(self, "shortcut_collapsed", False)
+            or getattr(self, "_shortcut_geometry_refresh_pending", False)
+        ):
+            return
+        self._shortcut_geometry_refresh_pending = True
+        QTimer.singleShot(0, self._run_shortcut_area_geometry_refresh)
+
+    def _run_shortcut_area_geometry_refresh(self):
+        self._shortcut_geometry_refresh_pending = False
         self.refresh_shortcut_area_geometry()
-        QTimer.singleShot(0, self.refresh_shortcut_area_geometry)
 
     def refresh_shortcut_area_geometry(self):
         if not hasattr(self, "shortcut_scroll") or self.shortcut_collapsed:
@@ -2686,7 +3907,7 @@ class DebugPage(BasePage):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.refresh_shortcut_area_geometry()
+        self._schedule_shortcut_area_geometry_refresh()
 
     def update_shortcut_controls(self):
         can_add = len(self.shortcut_commands) < self.MAX_SHORTCUTS and not self.connecting and not self.command_running
@@ -2740,6 +3961,9 @@ class DebugPage(BasePage):
         self.update_connect_button()
 
     def cleanup(self):
+        if not self._session_tab_mode:
+            self._shutdown_all_sessions()
+            return
         try:
             if hasattr(self, "worker"):
                 self.worker.shutdown()
@@ -2754,6 +3978,27 @@ class DebugPage(BasePage):
         self.cleanup()
 
     def refresh_theme(self):
+        if not self._session_tab_mode:
+            if hasattr(self, "download_path_label"):
+                self.download_path_label.setStyleSheet(self._get_download_path_label_stylesheet())
+            if hasattr(self, "choose_download_path_btn"):
+                self.choose_download_path_btn.setStyleSheet(self._get_download_path_button_stylesheet())
+            if hasattr(self, "session_tabs"):
+                self.session_tabs.setStyleSheet(self._get_session_tabs_stylesheet())
+                self.session_tabs.scroll_indicator.setStyleSheet(
+                    SessionTabWidget._get_scroll_indicator_stylesheet()
+                )
+                self.session_tabs._refresh_tab_strip()
+                for session in self._sessions.values():
+                    self._set_session_tab_status(session._session_key, session._session_state)
+                self.session_tabs.session_tab_bar.refresh_action_buttons()
+            if hasattr(self, "add_session_button"):
+                self.add_session_button.setStyleSheet(self._get_add_button_stylesheet())
+            if hasattr(self, "session_toolbar"):
+                self._apply_plain_toolbar_style(self.session_toolbar)
+            for session in self._sessions.values():
+                session.refresh_theme()
+            return
         if hasattr(self, "connect_group"):
             self.connect_group.setStyleSheet(self._get_compact_group_box_stylesheet())
         if hasattr(self, "command_group"):
@@ -2769,6 +4014,8 @@ class DebugPage(BasePage):
             self.console_edit.refresh_content_style()
         if hasattr(self, "command_type_combo"):
             self.command_type_combo.setStyleSheet(StyleManager.get_COMBOBOX())
+        if hasattr(self, "add_shortcut_btn"):
+            self.add_shortcut_btn.setStyleSheet(self._get_add_button_stylesheet())
         if hasattr(self, "download_path_label"):
             self.download_path_label.setStyleSheet(self._get_download_path_label_stylesheet())
         if hasattr(self, "shortcut_hint_label"):
@@ -2859,6 +4106,26 @@ class DebugPage(BasePage):
         }}
         QLabel:hover {{
             border: 1px solid {t('border_hover')};
+        }}
+        """
+
+    @staticmethod
+    def _get_download_path_button_stylesheet():
+        return f"""
+        QPushButton {{
+            color: {t('text_secondary')};
+            background-color: {t('bg_mid')};
+            border: 1px solid {t('border')};
+            border-radius: 3px;
+            padding: 0px;
+        }}
+        QPushButton:hover {{
+            color: {t('text_primary')};
+            background-color: {t('bg_hover')};
+            border-color: {t('border_hover')};
+        }}
+        QPushButton:pressed {{
+            background-color: {t('bg_pressed')};
         }}
         """
 

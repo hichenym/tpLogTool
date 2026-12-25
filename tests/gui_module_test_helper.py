@@ -71,6 +71,9 @@ def _install_pyqt_stubs(originals):
     class _Style(_Dummy):
         CE_ItemViewItem = 0
 
+    class _TabBar(_Dummy):
+        RightSide = 1
+
     class _MessageBox(_Dummy):
         Yes = 0x01
         No = 0x02
@@ -118,6 +121,12 @@ def _install_pyqt_stubs(originals):
         Key_Delete = 15
         UserRole = 1000
         ElideMiddle = 16
+        ElideNone = 21
+        LeftArrow = 22
+        RightArrow = 23
+        PointingHandCursor = 24
+        TopRightCorner = 25
+        ArrowCursor = 26
         green = 17
         red = 18
         gray = 19
@@ -131,6 +140,8 @@ def _install_pyqt_stubs(originals):
         KeyPress = 1
         MouseButtonPress = 2
         FocusOut = 3
+        Enter = 4
+        Resize = 5
 
     qtwidgets.QWidget = _Dummy
     qtwidgets.QDialog = _Dummy
@@ -154,12 +165,18 @@ def _install_pyqt_stubs(originals):
     qtwidgets.QGroupBox = _Dummy
     qtwidgets.QLineEdit = _Dummy
     qtwidgets.QTextEdit = _TextEdit
+    qtwidgets.QPlainTextEdit = _TextEdit
     qtwidgets.QLayout = _Dummy
     qtwidgets.QMenu = _Dummy
     qtwidgets.QScrollArea = _Dummy
+    qtwidgets.QScrollBar = _Dummy
     qtwidgets.QTabWidget = _Dummy
+    qtwidgets.QTabBar = _TabBar
+    qtwidgets.QStackedWidget = _Dummy
+    qtwidgets.QToolButton = _Dummy
     qtwidgets.QAbstractItemView = _AbstractItemView
     qtwidgets.QStyledItemDelegate = _Dummy
+    qtwidgets.QStyleOptionViewItem = _Dummy
     qtwidgets.QStyle = _Style
 
     qtcore.Qt = _QtNamespace
@@ -188,6 +205,9 @@ def _install_pyqt_stubs(originals):
     qtgui.QTextCursor = _Dummy
     qtgui.QTextDocument = _Dummy
     qtgui.QCursor = _Dummy
+    qtgui.QFontMetrics = _Dummy
+    qtgui.QPalette = _Dummy
+    qtgui.QBrush = _Dummy
 
     _swap_module("PyQt5", pyqt5, originals)
     _swap_module("PyQt5.QtWidgets", qtwidgets, originals)

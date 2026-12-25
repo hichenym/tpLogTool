@@ -92,6 +92,7 @@ class DebugPageMessageTests(unittest.TestCase):
             append_output=MagicMock(),
             _flush_pending_output=MagicMock(),
             show_success=MagicMock(),
+            session_state_changed=SimpleNamespace(emit=MagicMock()),
         )
         page.sn_input.text.return_value = "0C2811E3A2983A9C"
         DebugPage.on_connected(

@@ -20,6 +20,8 @@
 	<file>icons/common/send.png</file>
 	<file>icons/common/expand.png</file>
 	<file>icons/common/timestamp.png</file>
+	<file>icons/common/send_all_on.png</file>
+	<file>icons/common/send_all_off.png</file>
 	<file>icons/common/connect.png</file>
 	<file>icons/common/connectting.png</file>
 	<file>icons/common/disconnect.png</file>

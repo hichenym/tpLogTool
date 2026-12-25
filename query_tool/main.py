@@ -404,6 +404,9 @@ class MainWindow(QMainWindow):
         page_name = page_configs[index]['name'] if index < len(page_configs) else f"页面{index}"
         logger.debug(f"切换到页面: {page_name}")
         
+        previous_index = self.stacked_widget.currentIndex()
+        if 0 <= previous_index < len(self.pages) and previous_index != index:
+            self.pages[previous_index].on_page_hide()
         self.stacked_widget.setCurrentIndex(index)
         
         # 更新按钮选中状态
@@ -428,13 +431,17 @@ class MainWindow(QMainWindow):
 
     def open_debug_page_for_sn(self, sn):
         """切换到调试页并按 SN 发起连接"""
+        return self.open_debug_page_for_sns([sn])
+
+    def open_debug_page_for_sns(self, sns):
+        """切换到调试页并按设备列表建立独立调试会话。"""
         index, page = self.get_page_by_name("调试")
         if page is None:
             return False
 
         self.switch_page(index)
-        if hasattr(page, "connect_to_device_sn"):
-            page.connect_to_device_sn(sn)
+        if hasattr(page, "connect_to_device_sns"):
+            page.connect_to_device_sns(sns)
             return True
         return False
     

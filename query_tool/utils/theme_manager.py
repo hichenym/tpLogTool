@@ -36,6 +36,9 @@ DARK_THEME = {
     "status_offline": "#FF0000",
     "status_pending": "#FFA500",
     "status_info":    "#4a9eff",
+    "status_success": "#71c99a",
+    "status_failed":  "#e57d7d",
+    "status_connecting": "#78b9f2",
     # 选中背景
     "selection_bg":   "#505050",
     # 标题栏模式
@@ -68,6 +71,9 @@ LIGHT_THEME = {
     "status_offline": "#cc0000",
     "status_pending": "#cc7700",
     "status_info":    "#1a6fcc",
+    "status_success": "#218838",
+    "status_failed":  "#b42318",
+    "status_connecting": "#1a6fcc",
     # 选中背景
     "selection_bg":   "#c8e0f0",
     # 标题栏模式

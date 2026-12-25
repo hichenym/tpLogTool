@@ -254,6 +254,114 @@ class DebugPageCommandHistoryTests(unittest.TestCase):
         self.assertEqual(["cat /tmp/test.log"], recorded_commands)
         self.assertEqual("", page._executing_command)
 
+    def test_broadcast_sends_to_connected_sessions_and_queues_busy_sessions(self):
+        sent = []
+        source = SimpleNamespace()
+        idle_session = SimpleNamespace(
+            connected=True,
+            _session_closing=False,
+            command_running=False,
+            _pending_console_commands=[],
+            _pending_console_command_broadcasts=[],
+            _pending_console_command_sources=[],
+            _submit_command=lambda *args, **kwargs: sent.append((args, kwargs)),
+        )
+        busy_session = SimpleNamespace(
+            connected=True,
+            _session_closing=False,
+            command_running=True,
+            _pending_console_commands=[],
+            _pending_console_command_broadcasts=[],
+            _pending_console_command_sources=[],
+        )
+        offline_session = SimpleNamespace(connected=False, _session_closing=False)
+        closing_session = SimpleNamespace(connected=True, _session_closing=True)
+        source._session_coordinator = SimpleNamespace(
+            _sessions={
+                "source": source,
+                "idle": idle_session,
+                "busy": busy_session,
+                "offline": offline_session,
+                "closing": closing_session,
+            }
+        )
+
+        DebugPage._broadcast_command_to_sessions(source, "syscmd status", True)
+
+        self.assertEqual(1, len(sent))
+        self.assertEqual(("syscmd status",), sent[0][0])
+        self.assertEqual(
+            {"source": "auto", "record_history": True, "broadcast": False},
+            sent[0][1],
+        )
+        self.assertEqual(["syscmd status"], busy_session._pending_console_commands)
+        self.assertEqual([False], busy_session._pending_console_command_broadcasts)
+        self.assertEqual(["auto"], busy_session._pending_console_command_sources)
+
+    def test_send_all_toggle_state_is_shared_between_session_tabs(self):
+        class Toggle:
+            def __init__(self):
+                self.checked = False
+                self.signals_blocked = False
+                self.icon_checked = None
+
+            def blockSignals(self, blocked):
+                previous = self.signals_blocked
+                self.signals_blocked = blocked
+                return previous
+
+            def setChecked(self, checked):
+                self.checked = checked
+
+            def setIcon(self, icon):
+                self.icon_checked = icon
+
+            def setToolTip(self, _tool_tip):
+                return None
+
+        coordinator = SimpleNamespace(_send_all_enabled=False, _sessions={})
+        sessions = []
+        for name in ("first", "second"):
+            session = SimpleNamespace(
+                _session_coordinator_ref=coordinator,
+                send_all_toggle=Toggle(),
+            )
+            session._set_send_all_toggle_state = (
+                lambda checked, target=session:
+                    DebugPage._set_send_all_toggle_state(target, checked)
+            )
+            session._update_send_all_toggle_icon = (
+                lambda checked, target=session:
+                    setattr(target.send_all_toggle, "icon_checked", checked)
+            )
+            sessions.append(session)
+            coordinator._sessions[name] = session
+
+        DebugPage.on_send_all_toggled(sessions[0], True)
+
+        self.assertTrue(coordinator._send_all_enabled)
+        self.assertTrue(all(session.send_all_toggle.checked for session in sessions))
+        self.assertTrue(all(session.send_all_toggle.icon_checked for session in sessions))
+
+    def test_available_login_slots_ignore_unused_blank_tabs_and_connection_state(self):
+        page = SimpleNamespace(
+            _session_tab_mode=False,
+            MAX_SESSIONS=10,
+            _sessions={
+                "connected": SimpleNamespace(_session_sn="SN001", connected=True),
+                "failed": SimpleNamespace(_session_sn="SN002", connected=False),
+                "blank": SimpleNamespace(_session_sn="", connected=False),
+            },
+            _closing_sessions={
+                "closing": SimpleNamespace(_session_sn="SN003", connected=False),
+            },
+        )
+        page._occupied_debug_login_count = (
+            lambda: DebugPage._occupied_debug_login_count(page)
+        )
+
+        self.assertEqual(7, DebugPage.available_debug_login_slots(page))
+
 
 if __name__ == "__main__":
     unittest.main()

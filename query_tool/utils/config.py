@@ -8,7 +8,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass, field
-from typing import List
+from typing import Dict, List
 from .environment import normalize_environment
 
 # 注册表路径
@@ -46,6 +46,8 @@ class AppConfig:
     debug_shortcuts: List[str] = field(default_factory=list)
     debug_shortcuts_initialized: bool = False
     debug_command_history: List[str] = field(default_factory=list)
+    debug_command_history_by_sn: Dict[str, List[str]] = field(default_factory=dict)
+    debug_session_tabs: List[Dict[str, str]] = field(default_factory=list)
     last_debug_sn: str = ''
     debug_download_path: str = ''
     last_log_sn: str = ''
@@ -279,6 +281,23 @@ class ConfigManager:
         debug_shortcuts_initialized = self._get_value('debug_shortcuts_initialized', '0') == '1'
         debug_command_history_str = self._get_value('debug_command_history', '')
         debug_command_history = self._decode_string_list(debug_command_history_str)
+        debug_command_history_by_sn = self._decode_string_map_of_lists(
+            self._get_value('debug_command_history_by_sn', '')
+        )
+        debug_session_tabs = []
+        try:
+            stored_session_tabs = json.loads(self._get_value('debug_session_tabs', '') or '[]')
+            if isinstance(stored_session_tabs, list):
+                debug_session_tabs = [
+                    {
+                        'sn': str(tab.get('sn', '') or '').strip(),
+                        'title': str(tab.get('title', '') or '').strip(),
+                    }
+                    for tab in stored_session_tabs[:10]
+                    if isinstance(tab, dict)
+                ]
+        except (TypeError, ValueError):
+            pass
         last_debug_sn = self._get_value('last_debug_sn', '')
         debug_download_path = self._get_value('debug_download_path', '')
         last_log_sn = self._get_value('last_log_sn', '')
@@ -296,6 +315,8 @@ class ConfigManager:
             debug_shortcuts=debug_shortcuts,
             debug_shortcuts_initialized=debug_shortcuts_initialized,
             debug_command_history=debug_command_history,
+            debug_command_history_by_sn=debug_command_history_by_sn,
+            debug_session_tabs=debug_session_tabs,
             last_debug_sn=last_debug_sn,
             debug_download_path=debug_download_path,
             last_log_sn=last_log_sn,
@@ -318,6 +339,29 @@ class ConfigManager:
             self._set_value('debug_shortcuts_initialized', '1' if config.debug_shortcuts_initialized else '0')
             debug_command_history_str = json.dumps(config.debug_command_history[:100], ensure_ascii=False)
             self._set_value('debug_command_history', debug_command_history_str)
+            history_by_sn = {
+                str(device_sn).strip().upper(): [str(command) for command in commands[-100:]]
+                for device_sn, commands in config.debug_command_history_by_sn.items()
+                if str(device_sn).strip()
+            }
+            if len(history_by_sn) > 20:
+                history_by_sn = dict(list(history_by_sn.items())[-20:])
+            self._set_value(
+                'debug_command_history_by_sn',
+                json.dumps(history_by_sn, ensure_ascii=False),
+            )
+            session_tabs = [
+                {
+                    'sn': str(tab.get('sn', '') or '').strip(),
+                    'title': str(tab.get('title', '') or '').strip(),
+                }
+                for tab in config.debug_session_tabs[:10]
+                if isinstance(tab, dict)
+            ]
+            self._set_value(
+                'debug_session_tabs',
+                json.dumps(session_tabs, ensure_ascii=False),
+            )
             self._set_value('last_debug_sn', config.last_debug_sn)
             self._set_value('debug_download_path', config.debug_download_path)
             self._set_value('last_log_sn', config.last_log_sn)
@@ -410,6 +454,22 @@ class ConfigManager:
         if isinstance(payload, list):
             return [str(item) for item in payload if str(item).strip()]
         return [item for item in text.split('|') if item]
+
+    @staticmethod
+    def _decode_string_map_of_lists(raw_value):
+        if not raw_value:
+            return {}
+        try:
+            payload = json.loads(str(raw_value))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+        return {
+            str(device_sn).strip().upper(): [str(item) for item in commands if str(item).strip()][-100:]
+            for device_sn, commands in payload.items()
+            if str(device_sn).strip() and isinstance(commands, list)
+        }
 
     def save_seetong_cloud_cache(self, username, password, payload, env='pro'):
         """保存 Seetong 云登录缓存。"""
