@@ -286,6 +286,12 @@ class UpdateChecker:
             return dict(config)
 
     @classmethod
+    def get_cached_session_config(cls):
+        """Return the last startup/update config snapshot without network I/O or waiting."""
+        config = cls._session_config
+        return dict(config) if isinstance(config, dict) else {}
+
+    @classmethod
     def show_manual_check_button(cls, config=None):
         if config is None:
             # The worker publishes a complete snapshot. Never wait for network I/O on the UI thread.

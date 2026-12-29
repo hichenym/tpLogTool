@@ -496,6 +496,7 @@ class MainWindow(QMainWindow):
             dialog.exec_()
         finally:
             signal.disconnect(dialog.refresh_update_button)
+            dialog.deleteLater()
 
     def _update_theme_btn_icon(self):
         """更新主题切换按钮图标/文字"""

@@ -1205,7 +1205,6 @@ class FirmwarePage(BasePage):
 
         devices = [(sn, "") for sn in sn_list]
         stats = {'success': 0, 'offline': 0, 'wake_failed': 0, 'failed': 0}
-        thread_name = f"immediate_upgrade_{int(datetime.now().timestamp() * 1000)}"
         thread = BatchUpgradeThread(
             devices,
             identifier,
@@ -1215,6 +1214,7 @@ class FirmwarePage(BasePage):
             firmware_id=firmware_data.get('id'),
             firmware_md5=firmware_data.get('file_md5', ''),
         )
+        thread_name = f"immediate_upgrade_{id(thread)}"
 
         def on_single_result(_sn, status, _message):
             if status not in stats:

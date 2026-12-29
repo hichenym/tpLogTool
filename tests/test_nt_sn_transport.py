@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import requests
 
@@ -7,6 +7,50 @@ from query_tool.utils import nt_sn
 
 
 class NotionRequestTransportTests(unittest.TestCase):
+    def test_update_config_reader_includes_model_visibility_from_same_snapshot(self):
+        session = MagicMock()
+        session.__enter__.return_value = session
+        response = Mock()
+        response.json.return_value = {
+            "has_more": False,
+            "results": [{
+                "properties": {
+                    "key": {"rich_text": [{"plain_text": "show_model"}]},
+                    "value": {"rich_text": [{"plain_text": "true"}]},
+                },
+            }],
+        }
+        session.post.return_value = response
+
+        with patch.object(
+            nt_sn,
+            "get_nt_connection",
+            return_value=("test-token", "43cb2b01-2d65-80b1-ab6b-000bd7e248dc"),
+        ), patch.object(nt_sn.requests, "Session", return_value=session) as session_factory:
+            config = nt_sn.read_nt_update_config()
+
+        self.assertEqual("true", config["show_model"])
+        session_factory.assert_called_once_with()
+        session.post.assert_called_once()
+
+    def test_get_nt_connection_prefers_embedded_values_and_falls_back_to_environment(self):
+        with patch.object(
+            nt_sn,
+            "_NT_DEFAULTS",
+            {"NT_TOKEN": "built-token", "NT_DBID": "built-db", "NT_CFID": "built-config"},
+        ):
+            self.assertEqual(nt_sn.get_nt_connection(), ("built-token", "built-db"))
+            self.assertEqual(nt_sn.get_nt_connection(config=True), ("built-token", "built-config"))
+
+        with patch.object(nt_sn, "_NT_DEFAULTS", {"NT_TOKEN": "", "NT_DBID": "", "NT_CFID": ""}), \
+                patch.dict(
+                    nt_sn.os.environ,
+                    {"NT_TOKEN": "env-token", "NT_DBID": "env-db", "NT_CFID": "env-config"},
+                    clear=False,
+                ):
+            self.assertEqual(nt_sn.get_nt_connection(), ("env-token", "env-db"))
+            self.assertEqual(nt_sn.get_nt_connection(config=True), ("env-token", "env-config"))
+
     def test_windows_read_uses_curl_transport(self):
         session = requests.Session()
         response = requests.Response()

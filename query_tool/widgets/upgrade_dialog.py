@@ -704,6 +704,7 @@ class UpgradeDialog(AdaptiveDialog):
             return
 
         self.accept()
+        self.deleteLater()
 
     def start_background_upgrade(self):
         """在父页面线程管理器中启动后台升级任务。"""

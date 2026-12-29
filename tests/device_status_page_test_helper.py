@@ -61,6 +61,7 @@ def _install_pyqt_stubs(originals):
         red = 0
         gray = 0
         darkYellow = 0
+        QueuedConnection = 0
 
     qtwidgets.QVBoxLayout = _Dummy
     qtwidgets.QHBoxLayout = _Dummy
@@ -117,6 +118,13 @@ def _install_query_tool_stubs(originals):
         def __init__(self, *args, **kwargs):
             pass
 
+    class _SignalStub:
+        def connect(self, *_args, **_kwargs):
+            return None
+
+        def emit(self, *_args, **_kwargs):
+            return None
+
     class _StyleManager:
         @staticmethod
         def apply_to_widget(*args, **kwargs):
@@ -141,6 +149,17 @@ def _install_query_tool_stubs(originals):
     utils_stub.DeviceQuery = _Dummy
     utils_stub.check_device_online = lambda *args, **kwargs: False
     _swap_module("query_tool.utils", utils_stub, originals)
+
+    operation_events_stub = types.ModuleType("query_tool.utils.device_operation_events")
+    operation_events_stub.device_operation_events = types.SimpleNamespace(
+        status_changed=_SignalStub(),
+        begin=lambda *_args, **_kwargs: 1,
+        update=lambda *_args, **_kwargs: True,
+        finish=lambda *_args, **_kwargs: None,
+        is_current=lambda *_args, **_kwargs: True,
+        invalidate=lambda *_args, **_kwargs: None,
+    )
+    _swap_module("query_tool.utils.device_operation_events", operation_events_stub, originals)
 
     theme_manager_stub = types.ModuleType("query_tool.utils.theme_manager")
     theme_manager_stub.t = lambda key: key

@@ -17,7 +17,6 @@ from query_tool.utils.thread_manager import ThreadManager
 from query_tool.utils.firmware_api import resolve_firmware_upgrade_md5
 from query_tool.utils.upgrade_service import dispatch_firmware_upgrade
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
 
 
 class NoWheelComboBox(QComboBox):
@@ -964,6 +963,7 @@ class BatchUpgradeDialog(AdaptiveDialog):
             return
 
         self.accept()
+        self.deleteLater()
 
     def start_background_batch_upgrade(self):
         """在父页面线程管理器中启动后台批量升级任务。"""
@@ -976,7 +976,6 @@ class BatchUpgradeDialog(AdaptiveDialog):
             return False
 
         owner_thread_mgr = getattr(self.parent_window, 'thread_mgr', None) or self.thread_mgr
-        thread_name = f"batch_upgrade_{int(datetime.now().timestamp() * 1000)}"
         stats = {'success': 0, 'offline': 0, 'wake_failed': 0, 'failed': 0}
 
         if self.parent_window:
@@ -993,6 +992,7 @@ class BatchUpgradeDialog(AdaptiveDialog):
             firmware_id=self.selected_firmware.get('id'),
             firmware_md5=self.selected_firmware.get('file_md5', ''),
         )
+        thread_name = f"batch_upgrade_{id(thread)}"
 
         def on_upgrade_result(_sn, status, _message, result_stats=stats):
             if status not in result_stats:

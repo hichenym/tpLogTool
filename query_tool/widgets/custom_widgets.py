@@ -7,19 +7,24 @@ import ctypes
 from PyQt5.QtWidgets import (
     QLabel, QTextEdit, QLineEdit, QDialog, QVBoxLayout, QHBoxLayout,
     QPushButton, QCheckBox, QFrame, QMessageBox, QTabWidget, QWidget,
-    QScrollArea, QGroupBox
+    QScrollArea, QGroupBox, QMenu, QSizePolicy
 )
-from PyQt5.QtCore import Qt, QTimer, QSize, pyqtSignal
+from PyQt5.QtCore import QEvent, Qt, QTimer, QSize, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QCursor, QIcon
 from query_tool.widgets.adaptive_dialog import AdaptiveDialog
+from query_tool.widgets.flow_layout import FlowLayout
 from query_tool.utils.config import (
     get_account_config, save_account_config,
     get_firmware_account_config, save_firmware_account_config,
     get_seetong_account_config, save_seetong_account_config,
     get_active_environment,
+    load_supported_thing_model_models, register_supported_thing_model,
+    remove_supported_thing_model,
 )
 from query_tool.utils.environment import ENVIRONMENTS, environment_label
 from query_tool.utils.device_query import DeviceQuery
+from query_tool.utils.thing_model_registry_events import thing_model_registry_events
+from query_tool.utils.update_checker import UpdateChecker
 from query_tool.utils.style_manager import StyleManager
 from query_tool.utils.theme_manager import t
 
@@ -28,6 +33,11 @@ ACCOUNT_TYPE_DEVICE = "device"
 ACCOUNT_TYPE_SEETONG = "seetong"
 ACCOUNT_TYPE_FIRMWARE = "firmware"
 ACCOUNT_CONFIG_TAB_INDEX = 0
+
+
+def _should_show_thing_model_tab():
+    config = UpdateChecker.get_cached_session_config()
+    return str(config.get("show_model") or "").strip().lower() == "true"
 
 ACCOUNT_PROMPT_COPY = {
     ACCOUNT_TYPE_DEVICE: {
@@ -142,7 +152,11 @@ def open_settings_dialog(parent, initial_tab=0, target_account_type=None):
         initial_tab=initial_tab,
         target_account_type=target_account_type,
     )
-    dialog.exec_()
+    try:
+        dialog.exec_()
+    finally:
+        dialog._disconnect_supported_thing_model_registry_events()
+        dialog.setParent(None)
     return dialog
 
 
@@ -348,6 +362,9 @@ class SettingsDialog(AdaptiveDialog):
         self.account_group_widgets = {}
         self.account_username_inputs = {}
         self._target_account_scroll_scheduled = False
+        self.show_thing_model_tab = _should_show_thing_model_tab()
+        self.thing_model_tab_index = -1
+        self._thing_model_registry_connected = False
 
         # 创建信号发射器
         self.update_signals = UpdateCheckSignals()
@@ -370,6 +387,11 @@ class SettingsDialog(AdaptiveDialog):
 
         # 加载 Seetong 账号配置
         self.seetong_username, self.seetong_password = get_seetong_account_config()
+
+        # 型号页隐藏时不需要加载用于展示的注册表列表。
+        self.supported_thing_model_models = (
+            load_supported_thing_model_models() if self.show_thing_model_tab else []
+        )
         
         self.init_ui()
     
@@ -377,11 +399,49 @@ class SettingsDialog(AdaptiveDialog):
         """对话框显示时设置深色标题栏"""
         super().showEvent(event)
         set_dark_title_bar(self)
+        self._connect_supported_thing_model_registry_events()
 
         # 设置初始标签页
         if hasattr(self, 'tab_widget') and hasattr(self, 'initial_tab'):
-            self.tab_widget.setCurrentIndex(self.initial_tab)
+            self.tab_widget.setCurrentIndex(
+                max(0, min(self.initial_tab, self.tab_widget.count() - 1))
+            )
         self._schedule_target_account_focus()
+
+    def _on_settings_tab_changed(self, index):
+        if index != getattr(self, 'thing_model_tab_index', -1):
+            return
+        self._reload_supported_thing_model_list()
+
+    @pyqtSlot()
+    def _on_supported_thing_model_registry_changed(self):
+        if self.tab_widget.currentIndex() != getattr(self, 'thing_model_tab_index', -1):
+            return
+        self._reload_supported_thing_model_list()
+
+    def _connect_supported_thing_model_registry_events(self):
+        if not self.show_thing_model_tab or self._thing_model_registry_connected:
+            return
+        thing_model_registry_events.changed.connect(
+            self._on_supported_thing_model_registry_changed,
+            Qt.QueuedConnection,
+        )
+        self._thing_model_registry_connected = True
+
+    def _disconnect_supported_thing_model_registry_events(self, *_args):
+        if not self._thing_model_registry_connected:
+            return
+        try:
+            thing_model_registry_events.changed.disconnect(
+                self._on_supported_thing_model_registry_changed
+            )
+        except (TypeError, RuntimeError):
+            pass
+        self._thing_model_registry_connected = False
+
+    def _reload_supported_thing_model_list(self):
+        self.supported_thing_model_models = load_supported_thing_model_models()
+        self.refresh_supported_thing_model_list()
 
     def _schedule_target_account_focus(self):
         if not self.target_account_type or self._target_account_scroll_scheduled:
@@ -425,11 +485,20 @@ class SettingsDialog(AdaptiveDialog):
         
         # 账号配置标签页
         account_tab = self.create_account_tab()
-        self.tab_widget.addTab(account_tab, "账号配置")
+        self.tab_widget.addTab(account_tab, "账号")
+
+        if self.show_thing_model_tab:
+            model_tab = self.create_model_tab()
+            self.thing_model_tab_index = self.tab_widget.addTab(model_tab, "型号")
         
         # 关于/更新标签页
         about_tab = self.create_about_tab()
         self.tab_widget.addTab(about_tab, "关于")
+
+        self.tab_widget.currentChanged.connect(self._on_settings_tab_changed)
+        if self.show_thing_model_tab:
+            self._connect_supported_thing_model_registry_events()
+            self.finished.connect(self._disconnect_supported_thing_model_registry_events)
         
         layout.addWidget(self.tab_widget)
         
@@ -545,6 +614,205 @@ class SettingsDialog(AdaptiveDialog):
         tab_layout.addWidget(scroll_area)
         
         return tab
+
+    def create_model_tab(self):
+        """创建支持物模型型号的管理页。"""
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(6)
+        layout.setContentsMargins(15, 12, 15, 10)
+
+        title = QLabel("支持物模型的型号")
+        title.setStyleSheet(f"color: {t('text_primary')}; font-size: 14px; font-weight: 600;")
+        layout.addWidget(title)
+
+        description = QLabel(
+            "列入此处的设备型号，在升级、重启、端口穿透等操作中将按物模型协议下发。"
+        )
+        description.setWordWrap(True)
+        description.setStyleSheet(f"color: {t('text_secondary')};")
+        layout.addWidget(description)
+
+        add_layout = QHBoxLayout()
+        add_layout.setContentsMargins(0, 0, 0, 0)
+        add_layout.setSpacing(8)
+
+        self.thing_model_input = QLineEdit()
+        self.thing_model_input.setPlaceholderText("例如：TD53E32")
+        self.thing_model_input.returnPressed.connect(self.add_supported_thing_model)
+        self.add_thing_model_button = QPushButton("添加型号")
+        self.add_thing_model_button.clicked.connect(self.add_supported_thing_model)
+        add_layout.addWidget(self.thing_model_input)
+        add_layout.addWidget(self.add_thing_model_button)
+        layout.addLayout(add_layout)
+
+        self.thing_model_validation_label = QLabel("")
+        self.thing_model_validation_label.setStyleSheet(f"color: {t('status_failed')};")
+        self.thing_model_validation_label.setVisible(False)
+        layout.addWidget(self.thing_model_validation_label)
+        layout.addSpacing(14)
+
+        models_group = QGroupBox("已配置型号")
+        models_group.setStyleSheet(StyleManager.get_GROUP_BOX())
+        models_layout = QVBoxLayout(models_group)
+        models_layout.setContentsMargins(8, 6, 8, 8)
+        models_layout.setSpacing(4)
+
+        self.thing_model_list_area = QScrollArea()
+        self.thing_model_list_area.setWidgetResizable(False)
+        self.thing_model_list_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.thing_model_list_area.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.thing_model_list_area.setFrameShape(QFrame.NoFrame)
+        self.thing_model_list_area.setStyleSheet(StyleManager.get_SCROLL_AREA())
+        self.thing_model_list_area.viewport().installEventFilter(self)
+
+        self.thing_model_list_widget = QWidget()
+        self.thing_model_list_widget.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.thing_model_list_layout = FlowLayout(
+            self.thing_model_list_widget, margin=2, h_spacing=6, v_spacing=6
+        )
+        self.thing_model_list_area.setWidget(self.thing_model_list_widget)
+        models_layout.addWidget(self.thing_model_list_area, 1)
+        layout.addWidget(models_group, 1)
+
+        self.thing_model_list_hint = QLabel("查询过程中已自动添加以上型号，右键可删除")
+        self.thing_model_list_hint.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.thing_model_list_hint.setStyleSheet(
+            f"color: {t('text_secondary')}; font-size: 11px; padding-right: 2px;"
+        )
+        layout.addWidget(self.thing_model_list_hint)
+
+        self.refresh_supported_thing_model_list()
+        return tab
+
+    def refresh_supported_thing_model_list(self):
+        """重绘已保存的型号列表。"""
+        while self.thing_model_list_layout.count():
+            item = self.thing_model_list_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+
+        if not self.supported_thing_model_models:
+            empty_label = QLabel("还没有添加支持物模型的型号")
+            empty_label.setStyleSheet(f"color: {t('text_secondary')}; padding: 4px;")
+            self.thing_model_list_layout.addWidget(empty_label)
+        else:
+            for model in self.supported_thing_model_models:
+                model_button = QPushButton(model)
+                model_button.setFixedHeight(28)
+                model_button.setStyleSheet(self._get_supported_model_button_stylesheet())
+                model_button.setContextMenuPolicy(Qt.CustomContextMenu)
+                model_button.customContextMenuRequested.connect(
+                    lambda pos, model_name=model, button=model_button:
+                        self.show_supported_model_context_menu(button, model_name, pos)
+                )
+                self.thing_model_list_layout.addWidget(model_button)
+
+        self._schedule_thing_model_list_geometry_refresh()
+
+    @staticmethod
+    def _get_supported_model_button_stylesheet():
+        return f"""
+        QPushButton {{
+            background-color: {t('bg_light')};
+            color: {t('text_primary')};
+            border: 1px solid {t('border')};
+            border-radius: 3px;
+            padding: 2px 10px;
+            text-align: left;
+            font-size: 11px;
+        }}
+        QPushButton:hover {{
+            background-color: {t('bg_hover')};
+            border: 1px solid {t('border_hover')};
+        }}
+        """
+
+    def show_supported_model_context_menu(self, button, model, pos):
+        menu = QMenu(button)
+        menu.setStyleSheet(f"""
+            QMenu {{
+                background-color: {t('bg_mid')};
+                color: {t('text_primary')};
+                border: 1px solid {t('border')};
+                padding: 2px;
+            }}
+            QMenu::item {{
+                padding: 6px 18px 6px 8px;
+                margin: 1px 2px;
+                border-radius: 2px;
+            }}
+            QMenu::item:selected {{
+                background-color: {t('selection_bg')};
+                color: {t('text_primary')};
+            }}
+        """)
+        delete_action = menu.addAction("删除")
+        if menu.exec_(button.mapToGlobal(pos)) == delete_action:
+            self.remove_supported_thing_model(model)
+
+    def eventFilter(self, watched, event):
+        if (
+            hasattr(self, "thing_model_list_area")
+            and watched is self.thing_model_list_area.viewport()
+            and event.type() == QEvent.Resize
+        ):
+            self._schedule_thing_model_list_geometry_refresh()
+        return super().eventFilter(watched, event)
+
+    def _schedule_thing_model_list_geometry_refresh(self):
+        if getattr(self, "_thing_model_geometry_refresh_pending", False):
+            return
+        self._thing_model_geometry_refresh_pending = True
+        QTimer.singleShot(0, self._refresh_thing_model_list_geometry)
+
+    def _refresh_thing_model_list_geometry(self):
+        self._thing_model_geometry_refresh_pending = False
+        if not hasattr(self, "thing_model_list_area"):
+            return
+
+        viewport = self.thing_model_list_area.viewport()
+        viewport_width = max(1, viewport.width())
+        self.thing_model_list_layout.invalidate()
+        content_height = max(1, self.thing_model_list_layout.heightForWidth(viewport_width))
+        self.thing_model_list_widget.setFixedSize(viewport_width, content_height)
+
+    def add_supported_thing_model(self):
+        """将型号加入设置草稿。"""
+        model = self.thing_model_input.text().strip().upper()
+        if not model:
+            self.thing_model_validation_label.setText("请输入设备型号。")
+            self.thing_model_validation_label.setVisible(True)
+            return
+        if model in self.supported_thing_model_models:
+            self.thing_model_validation_label.setText("这个型号已经添加。")
+            self.thing_model_validation_label.setVisible(True)
+            return
+
+        if not register_supported_thing_model(model):
+            self.thing_model_validation_label.setText("保存型号失败，请重试。")
+            self.thing_model_validation_label.setVisible(True)
+            return
+
+        self.supported_thing_model_models = load_supported_thing_model_models()
+        self.thing_model_input.clear()
+        self.thing_model_validation_label.clear()
+        self.thing_model_validation_label.setVisible(False)
+        self.refresh_supported_thing_model_list()
+
+    def remove_supported_thing_model(self, model):
+        """删除型号并立即保存清单。"""
+        if not remove_supported_thing_model(model):
+            self.thing_model_validation_label.setText("删除型号失败，请重试。")
+            self.thing_model_validation_label.setVisible(True)
+            return
+
+        self.supported_thing_model_models = load_supported_thing_model_models()
+        self.thing_model_validation_label.clear()
+        self.thing_model_validation_label.setVisible(False)
+        self.refresh_supported_thing_model_list()
     
     def create_account_group(self, title, username, password, account_type="device"):
         """创建账号配置组"""
@@ -954,7 +1222,7 @@ class SettingsDialog(AdaptiveDialog):
                 self.main_window.show_error('保存失败：' + '、'.join(failures))
             return
         if self.main_window and hasattr(self.main_window, 'show_success'):
-            self.main_window.show_success('正式和测试平台账号已分别保存')
+            self.main_window.show_success('设置已保存')
         if production_changed or firmware_changed:
             from query_tool.utils.data_sn import sn_user_version
             sn_user_version(force=True)

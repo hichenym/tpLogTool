@@ -1,11 +1,17 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, call, patch
+from unittest.mock import ANY, Mock, call, patch
 
 from query_tool.pages import firmware_page
+from query_tool.utils import device_query as device_query_module
 from query_tool.utils import firmware_api, thing_model_api, upgrade_service
-from query_tool.utils.device_query import DEVICE_COMMAND_PATH, DeviceQuery
+from query_tool.utils.device_query import (
+    DEVICE_COMMAND_PATH,
+    DeviceQuery,
+    PROTOCOL_MODULE_MISSING_MESSAGE,
+    command_dispatch_receipt,
+)
 from query_tool.widgets import batch_upgrade_dialog, upgrade_dialog
 
 
@@ -19,7 +25,17 @@ class UpgradeRoutingTests(unittest.TestCase):
         query = Mock(spec=DeviceQuery, token="test-token", host=HOST, init_error=None)
         query.get_device_detail.side_effect = lambda dev_id: {
             "code": 200,
-            "data": {"feature": {"101": "37298", "102": "4530"}[dev_id], "isSiotPlatform": 1},
+            "data": {
+                "devSN": {"101": "MODEL-SN", "102": "LEGACY-SN"}.get(dev_id, "UNKNOWN-SN"),
+                "feature": {"101": "37298", "102": "4530"}.get(dev_id, ""),
+                "isSiotPlatform": 1,
+            },
+        }
+        query.get_device_header.side_effect = lambda sn: {
+            "code": 200,
+            "data": {"devSN": sn, "productName": {
+                "MODEL-SN": "TD53E32", "LEGACY-SN": "TD53E50",
+            }.get(sn, "")},
         }
         return query
 
@@ -30,6 +46,116 @@ class UpgradeRoutingTests(unittest.TestCase):
             self.assertIs(thing_model_api.supports_thing_model(field), False)
         for field in (None, "", "invalid", -1, True, 32768.5):
             self.assertIsNone(thing_model_api.supports_thing_model(field))
+
+    def test_cached_device_model_uses_the_latest_registry_list_without_refetching(self):
+        query = Mock(spec=DeviceQuery, token="test-token", host=HOST)
+        query.get_cached_device_model.return_value = "TD53E32"
+        with patch.object(
+            thing_model_api,
+            "load_supported_thing_model_models",
+            side_effect=[["TD53E32"], ["TD53E50"]],
+        ):
+            self.assertEqual(
+                ("101", True),
+                thing_model_api.resolve_configured_thing_model_support(
+                    "MODEL-SN", "101", query, HOST,
+                ),
+            )
+            self.assertEqual(
+                ("101", False),
+                thing_model_api.resolve_configured_thing_model_support(
+                    "MODEL-SN", "101", query, HOST,
+                ),
+            )
+
+        query.get_device_detail.assert_not_called()
+        query.get_device_header.assert_not_called()
+
+    def test_missing_protocol_module_has_a_specific_error_instead_of_offline(self):
+        module_error = Mock(status_code=200)
+        module_error.json.return_value = {
+            "code": 20001,
+            "success": False,
+            "msg": "该产品无此模块",
+        }
+        self.assertEqual(
+            ("failed", PROTOCOL_MODULE_MISSING_MESSAGE, None),
+            command_dispatch_receipt(module_error, "升级命令已发送"),
+        )
+
+        offline = Mock(status_code=200)
+        offline.json.return_value = {"code": 20001, "success": False, "msg": "设备不在线"}
+        self.assertEqual(
+            ("offline", "设备不在线，操作失败", None),
+            command_dispatch_receipt(offline, "升级命令已发送"),
+        )
+
+    def test_missing_module_registers_the_cached_exact_model(self):
+        module_error = Mock(status_code=200)
+        module_error.json.return_value = {
+            "code": 20001,
+            "success": False,
+            "msg": "该产品无此模块",
+        }
+        query = Mock(spec=DeviceQuery)
+        query.get_cached_device_model.return_value = "TD53E32"
+
+        with patch.object(device_query_module, "register_supported_thing_model", return_value=True) as register:
+            receipt = command_dispatch_receipt(
+                module_error,
+                "升级命令已发送",
+                sn="DEVICE-SN",
+                device_query=query,
+            )
+
+        self.assertEqual(("failed", PROTOCOL_MODULE_MISSING_MESSAGE, None), receipt)
+        query.get_cached_device_model.assert_called_once_with("DEVICE-SN")
+        register.assert_called_once_with("TD53E32")
+
+    def test_legacy_upgrade_falls_back_to_thing_model_on_missing_module(self):
+        query = self.make_device_query()
+        with (
+            patch.object(
+                upgrade_service, "resolve_configured_thing_model_support",
+                return_value=("101", False),
+            ),
+            patch.object(
+                upgrade_service, "prepare_and_send_upgrade",
+                return_value=("failed", PROTOCOL_MODULE_MISSING_MESSAGE),
+            ) as legacy,
+            patch.object(upgrade_service, "send_thing_model_upgrade", return_value=("success", "")) as model,
+        ):
+            result = upgrade_service.dispatch_firmware_upgrade(
+                "MODEL-SN", "101", "FW-123", FILE_URL, device_query=query, firmware_md5=MD5,
+            )
+
+        self.assertEqual(("success", ""), result)
+        legacy.assert_called_once()
+        model.assert_called_once_with(
+            "MODEL-SN", "FW-123", FILE_URL, MD5,
+            token=query.token, host=HOST, timeout=10, device_query=query,
+        )
+
+    def test_legacy_upgrade_does_not_fall_back_for_offline_response(self):
+        query = self.make_device_query()
+        with (
+            patch.object(
+                upgrade_service, "resolve_configured_thing_model_support",
+                return_value=("101", False),
+            ),
+            patch.object(
+                upgrade_service, "prepare_and_send_upgrade",
+                return_value=("offline", "设备不在线，操作失败"),
+            ) as legacy,
+            patch.object(upgrade_service, "send_thing_model_upgrade") as model,
+        ):
+            result = upgrade_service.dispatch_firmware_upgrade(
+                "MODEL-SN", "101", "FW-123", FILE_URL, device_query=query,
+            )
+
+        self.assertEqual(("offline", "设备不在线，操作失败"), result)
+        legacy.assert_called_once()
+        model.assert_not_called()
 
     def test_mixed_batch_sends_each_protocol_and_resolves_firmware_md5_once(self):
         query = self.make_device_query()
@@ -45,6 +171,7 @@ class UpgradeRoutingTests(unittest.TestCase):
         worker.single_result.connect(lambda *args: results.append(args))
         with (
             patch.object(firmware_api, "get_firmware_detail", return_value={"file_md5": MD5}) as details,
+            patch.object(thing_model_api, "load_supported_thing_model_models", return_value=["TD53E32"]),
             patch.object(upgrade_service, "ensure_device_online_for_upgrade", return_value=(True, "online", "")),
             patch.object(thing_model_api.session_manager, "get_session", return_value=model_session) as model_transport,
             patch.object(upgrade_service.SessionManager, "get_console_session", return_value=legacy_session),
@@ -53,6 +180,7 @@ class UpgradeRoutingTests(unittest.TestCase):
 
         details.assert_called_once_with("firmware-123")
         query.get_device_detail.assert_has_calls([call("101"), call("102")], any_order=True)
+        query.get_device_header.assert_has_calls([call("MODEL-SN"), call("LEGACY-SN")], any_order=True)
         model_transport.assert_called_once_with((HOST, "thing_model_command"), max_retries=0)
         for session, module, sn, extra_params in (
             (model_session, "system", "MODEL-SN", {"md5": MD5}),
@@ -74,11 +202,13 @@ class UpgradeRoutingTests(unittest.TestCase):
             ("MODEL-SN", "success"), ("LEGACY-SN", "success"),
         ])
 
-    def test_unknown_capability_does_not_reach_either_sender(self):
+    def test_missing_model_does_not_reach_either_sender(self):
         query = self.make_device_query()
         query.get_device_detail.side_effect = None
         query.get_device_detail.return_value = {"data": {"feature": ""}}
+        query.get_device_header.return_value = {"code": 200, "data": {}}
         with (
+            patch.object(thing_model_api, "load_supported_thing_model_models", return_value=["TD53E32"]),
             patch.object(upgrade_service, "prepare_and_send_upgrade") as legacy,
             patch.object(upgrade_service, "send_thing_model_upgrade") as model,
         ):
@@ -86,7 +216,7 @@ class UpgradeRoutingTests(unittest.TestCase):
                 "UNKNOWN-SN", "101", "FW-123", FILE_URL, device_query=query,
             )
         self.assertEqual(status, "failed")
-        self.assertIn("feature", message)
+        self.assertIn("型号", message)
         legacy.assert_not_called()
         model.assert_not_called()
 
@@ -100,14 +230,20 @@ class UpgradeRoutingTests(unittest.TestCase):
             [("MODEL-SN", "")], "FW-123", FILE_URL, device_query=query, firmware_md5=MD5,
         )
         with (
+            patch.object(thing_model_api, "load_supported_thing_model_models", return_value=["TD53E32"]),
             patch.object(upgrade_service, "ensure_device_online_for_upgrade", return_value=(True, "online", "")) as ready,
             patch.object(upgrade_service, "send_thing_model_upgrade", return_value=("success", "")) as model,
         ):
             self.assertEqual(worker.upgrade_single_device("MODEL-SN", "")[1], "success")
         query.get_device_info.assert_called_once_with(dev_sn="MODEL-SN")
         query.get_device_detail.assert_called_once_with("101")
-        ready.assert_called_once_with("101", "MODEL-SN", query, HOST, max_wake_times=3)
-        model.assert_called_once_with("MODEL-SN", "FW-123", FILE_URL, MD5, token="test-token", host=HOST, timeout=10)
+        ready.assert_called_once_with(
+            "101", "MODEL-SN", query, HOST, max_wake_times=3, operation_id=ANY,
+        )
+        model.assert_called_once_with(
+            "MODEL-SN", "FW-123", FILE_URL, MD5,
+            token="test-token", host=HOST, timeout=10, device_query=query,
+        )
 
     def test_optional_md5_is_omitted_if_firmware_platform_has_no_checksum(self):
         response = Mock(status_code=200)

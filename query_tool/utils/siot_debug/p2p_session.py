@@ -215,7 +215,7 @@ def resolve_p2p_sdk_dir(preferred: str | Path | None = None) -> Path:
                 dirnames[:] = []
                 continue
             lowered_names = {name.lower() for name in filenames}
-            if "funclib.dll" in lowered_names:
+            if "funclib.dll" in lowered_names and _is_p2p_sdk_dir(current_path):
                 return current_path
 
     if preferred:

@@ -20,7 +20,8 @@ from query_tool.utils import (
 )
 from query_tool.utils.theme_manager import t, theme_manager
 from query_tool.utils.runtime_credential_cache import get_shared_device_query
-from query_tool.utils.workers import WakeThread
+from query_tool.utils.workers import QueryThread, WakeThread
+from query_tool.utils.device_operation_events import device_operation_events
 from query_tool.widgets import PlainTextEdit, ClickableLineEdit, show_question_box, prompt_configure_account
 
 
@@ -99,6 +100,7 @@ class DeviceStatusPage(BasePage):
         # 管理器
         self.btn_manager = ButtonManager()
         self.thread_mgr = ThreadManager()
+        self._refreshing_device_sns = set()
         from query_tool.utils.device_query_process import DeviceQueryProcess
 
         self._lookup_process = DeviceQueryProcess(self)
@@ -156,6 +158,10 @@ class DeviceStatusPage(BasePage):
         self._device_query_timestamp = None  # 记录创建时间
         
         self.init_ui()
+        device_operation_events.status_changed.connect(
+            self.on_device_operation_status_changed,
+            Qt.QueuedConnection,
+        )
     
     def ensure_device_query(self, env, username, password):
         """
@@ -544,7 +550,7 @@ class DeviceStatusPage(BasePage):
 
         # ===== 结果表格 =====
         self.result_table = QTableWidget()
-        headers = ["选择", "设备名称", "型号", "SN", "ID", "密码", "接入节点", "版本号", "在线状态", "最后心跳"]
+        headers = ["选择", "设备名称", "型号", "SN", "ID", "密码", "接入节点", "版本号", "状态", "最后心跳"]
         self.result_table.setColumnCount(len(headers))
         self.result_table.setItemDelegateForColumn(ONLINE_STATUS_COLUMN, DeviceStatusDelegate(self.result_table))
         self.result_table.setHorizontalHeaderLabels(headers)
@@ -652,6 +658,36 @@ class DeviceStatusPage(BasePage):
         # 使用 setData 设置前景色，这样选中时颜色不会改变
         item.setData(Qt.ForegroundRole, QColor(color) if isinstance(color, str) else color)
         return item
+
+    def on_device_operation_status_changed(self, sn, operation_id, status, result):
+        """Apply a command progress event to the visible device row on the UI thread."""
+        if not device_operation_events.is_current(sn, operation_id):
+            return
+
+        updated = False
+        for row in range(self.result_table.rowCount()):
+            sn_item = self.result_table.item(row, 3)
+            if not sn_item or sn_item.text().strip().upper() != sn:
+                continue
+
+            if status == "在线":
+                status_item = self.create_status_item(
+                    status, QColor(Qt.green), self._get_row_query_item(row),
+                )
+            elif result == "failure":
+                status_item = self.create_status_item(status, QColor(Qt.red))
+            elif result == "success":
+                status_item = self.create_status_item(status, QColor(Qt.green))
+            else:
+                status_item = self.create_status_item(status, QColor(t("text_primary")))
+            self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
+            updated = True
+
+        if updated and status in ("在线", "唤醒失败", "设备离线", "下发成功", "下发失败"):
+            if self._has_active_filters():
+                self.update_filtered_status_summary()
+            else:
+                self.update_device_status_summary()
 
     def _apply_plain_result_toolbar_style(self, frame):
         """结果区顶部工具行不显示外层边框，尽量给表格留更多空间。"""
@@ -946,6 +982,15 @@ class DeviceStatusPage(BasePage):
                 margin: 3px 5px;
             }}
         """)
+
+        refresh_action = QAction(QIcon(":/icons/device/flush.png"), "刷新数据", self)
+        normalized_sn = sn.strip().upper()
+        refresh_action.setEnabled(normalized_sn not in self._refreshing_device_sns)
+        refresh_action.triggered.connect(
+            lambda checked=False, target_row=row: self.refresh_device_data(target_row)
+        )
+        menu.addAction(refresh_action)
+        menu.addSeparator()
         
         # 唤醒操作
         wake_action = QAction(QIcon(":/icons/device/werk_up_all.png"), "唤醒设备", self)
@@ -998,6 +1043,151 @@ class DeviceStatusPage(BasePage):
         # 显示菜单
         menu.exec_(self.result_table.viewport().mapToGlobal(pos))
 
+    def refresh_device_data(self, row):
+        """重新查询一台设备，并仅更新该设备对应的原始查询结果。"""
+        device = self._get_row_query_item(row)
+        if not device:
+            self.show_warning("未获取到设备数据，无法刷新")
+            return
+
+        sn = str(device.get('sn') or '').strip()
+        normalized_sn = sn.upper()
+        if not sn:
+            self.show_warning("设备 SN 为空，无法刷新")
+            return
+        if normalized_sn in self._refreshing_device_sns:
+            self.show_info(f"设备 {sn} 正在刷新")
+            return
+
+        env, username, password = get_account_config()
+        if not username or not password:
+            prompt_configure_account(self.window(), account_type="device")
+            return
+
+        original_row = self.display_row_to_original.get(row, row)
+        source_results = self.query_results
+        self._refreshing_device_sns.add(normalized_sn)
+        self.show_progress(f"正在刷新设备 {sn} 的数据...")
+
+        thread = None
+        thread_key = None
+        try:
+            thread = QueryThread([sn], [], env, username, password, max_workers=1)
+            thread_key = f"device_refresh_{id(thread)}"
+            thread.single_result.connect(
+                lambda _result_row, result, target_sn=sn, target_row=original_row, result_set=source_results:
+                    self._on_single_device_refresh_result(
+                        target_sn, target_row, result_set, result,
+                    )
+            )
+            thread.error.connect(
+                lambda message, target_sn=sn, result_set=source_results:
+                    self._on_single_device_refresh_error(target_sn, result_set, message)
+            )
+            thread.finished.connect(
+                lambda target_sn=normalized_sn, key=thread_key:
+                    self._on_single_device_refresh_finished(target_sn, key)
+            )
+            thread.finished.connect(thread.deleteLater)
+            self.thread_mgr.add(thread_key, thread)
+            thread.start()
+        except Exception as exc:
+            self._refreshing_device_sns.discard(normalized_sn)
+            if thread is not None:
+                try:
+                    thread_running = thread.isRunning()
+                except RuntimeError:
+                    thread_running = False
+                if not thread_running:
+                    if thread_key is not None:
+                        self.thread_mgr.cleanup(thread_key)
+                    thread.deleteLater()
+            self.show_error(f"刷新设备 {sn} 失败：{exc}")
+
+    def _on_single_device_refresh_result(self, sn, original_row, source_results, result):
+        if source_results is not self.query_results:
+            return
+        if not isinstance(result, dict) or result.get('error'):
+            error_message = result.get('error') if isinstance(result, dict) else "返回数据格式错误"
+            self._on_single_device_refresh_error(
+                sn, source_results, str(error_message or "返回数据格式错误"),
+            )
+            return
+
+        refreshed_sn = str(result.get('sn') or '').strip().upper()
+        if refreshed_sn != sn.strip().upper() or not result.get('id'):
+            self.show_warning(f"未查询到设备 {sn}，已保留原数据")
+            return
+        if result.get('env') and result['env'] != config_manager.get_active_environment():
+            return
+
+        old_result = source_results.get(original_row)
+        if not old_result or str(old_result.get('sn') or '').strip().upper() != refreshed_sn:
+            return
+
+        device_operation_events.invalidate(refreshed_sn)
+        if old_result.get('online') == 1:
+            self.online_count = max(0, self.online_count - 1)
+        elif old_result.get('online') == 0:
+            self.offline_count = max(0, self.offline_count - 1)
+
+        source_results[original_row] = result
+        if result.get('online') == 1:
+            self.online_count += 1
+        elif result.get('online') == 0:
+            self.offline_count += 1
+
+        selected_sns = set()
+        vertical_scroll_position = self.result_table.verticalScrollBar().value()
+        horizontal_scroll_position = self.result_table.horizontalScrollBar().value()
+        for current_row in range(self.result_table.rowCount()):
+            sn_item = self.result_table.item(current_row, 3)
+            checkbox_widget = self.result_table.cellWidget(current_row, 0)
+            checkbox = checkbox_widget.findChild(QCheckBox) if checkbox_widget else None
+            if sn_item and checkbox and checkbox.isChecked():
+                selected_sns.add(sn_item.text().strip().upper())
+
+        sn_filter = self.sn_filter_input.text().strip().lower()
+        selected_model = self.model_combo.currentText()
+        selected_status = self.status_combo.currentText()
+        selected_version = self.version_combo.currentText()
+        self.update_filter_combos()
+        self._restore_combo_selection(self.model_combo, selected_model)
+        self._restore_combo_selection(self.status_combo, selected_status)
+        self._restore_combo_selection(self.version_combo, selected_version)
+        self.apply_filters(
+            sn_filter,
+            self.model_combo.currentText(),
+            self.status_combo.currentText(),
+            self.version_combo.currentText(),
+        )
+        self.result_table.verticalScrollBar().setValue(vertical_scroll_position)
+        self.result_table.horizontalScrollBar().setValue(horizontal_scroll_position)
+
+        for current_row in range(self.result_table.rowCount()):
+            sn_item = self.result_table.item(current_row, 3)
+            checkbox_widget = self.result_table.cellWidget(current_row, 0)
+            checkbox = checkbox_widget.findChild(QCheckBox) if checkbox_widget else None
+            if sn_item and checkbox and sn_item.text().strip().upper() in selected_sns:
+                checkbox.setChecked(True)
+        self.update_batch_wake_button_state()
+        self.show_success(f"设备 {sn} 的数据已刷新")
+
+    @staticmethod
+    def _restore_combo_selection(combo, value):
+        index = combo.findText(value)
+        signals_were_blocked = combo.blockSignals(True)
+        combo.setCurrentIndex(index if index >= 0 else 0)
+        combo.blockSignals(signals_were_blocked)
+
+    def _on_single_device_refresh_error(self, sn, source_results, message):
+        if source_results is self.query_results:
+            self.show_error(f"刷新设备 {sn} 失败：{message}")
+
+    def _on_single_device_refresh_finished(self, normalized_sn, thread_key):
+        self._refreshing_device_sns.discard(normalized_sn)
+        self.thread_mgr.cleanup(thread_key)
+
     def on_debug_single(self, row):
         """切换到调试页并连接当前设备"""
         sn_item = self.result_table.item(row, 3)
@@ -1027,6 +1217,7 @@ class DeviceStatusPage(BasePage):
             return
 
         # 列顺序：选择 | 设备名称 | 型号 | SN | ID | 密码 | 接入节点 | 版本号 | 在线状态 | 最后心跳
+        model = self.result_table.item(row, 2).text()
         sn = self.result_table.item(row, 3).text()
         dev_id = self.result_table.item(row, 4).text()
         
@@ -1041,6 +1232,8 @@ class DeviceStatusPage(BasePage):
         if device_query.init_error:
             self.show_error(device_query.init_error)
             return
+
+        device_query.cache_device_model(sn, model)
         
         # 显示重启对话框
         from query_tool.widgets import RebootDialog
@@ -1070,6 +1263,8 @@ class DeviceStatusPage(BasePage):
         if device_query.init_error:
             self.show_error(device_query.init_error)
             return
+
+        device_query.cache_device_model(sn, model)
         
         # 检查固件账号是否配置
         from query_tool.utils.config import get_firmware_account_config
@@ -1092,6 +1287,7 @@ class DeviceStatusPage(BasePage):
 
         # 列顺序：选择 | 设备名称 | 型号 | SN | ID | 密码 | 接入节点 | 版本号 | 在线状态 | 最后心跳
         device_name = self.result_table.item(row, 1).text()
+        model = self.result_table.item(row, 2).text()
         sn = self.result_table.item(row, 3).text()
         dev_id = self.result_table.item(row, 4).text()
         
@@ -1106,6 +1302,8 @@ class DeviceStatusPage(BasePage):
         if device_query.init_error:
             self.show_error(device_query.init_error)
             return
+
+        device_query.cache_device_model(sn, model)
         
         # 显示端口穿透对话框
         from query_tool.widgets import PortMappingDialog
@@ -1354,6 +1552,7 @@ class DeviceStatusPage(BasePage):
         device_name = item.get('device_name', '')
         model = item.get('model', '')  # 型号
         sn = item.get('sn', '')
+        device_operation_events.invalidate(sn)
         dev_id = item.get('id', '')
         password = item.get('password', '')
         node = str(item.get('node') or item.get('p2p_node') or '')
@@ -1595,8 +1794,8 @@ class DeviceStatusPage(BasePage):
         
         self.result_table.clearSelection()
         
-        # 在在线状态列显示"唤醒中..."
-        status_item = self.create_status_item("唤醒中...", t('status_pending'))
+        # 在状态列显示唤醒进度
+        status_item = self.create_status_item("唤醒中", QColor(t('text_primary')))
         self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
         
         # 显示开始唤醒的提示
@@ -1614,10 +1813,9 @@ class DeviceStatusPage(BasePage):
                 self.show_error(query.init_error)
                 return
             
-            # 使用唯一的线程键名，避免多个唤醒任务互相覆盖
-            thread_key = f"wake_single_{row}_{dev_id}"
             wake_thread = WakeThread([(dev_id, sn)], query, max_workers=1)
-            wake_thread.wake_result.connect(lambda name, success, r=row, s=sn: self.on_single_wake_done(r, s, success))
+            thread_key = f"wake_single_{row}_{dev_id}_{id(wake_thread)}"
+            wake_thread.finished.connect(wake_thread.deleteLater)
             wake_thread.finished.connect(lambda key=thread_key: self.thread_mgr.cleanup(key))
             self.thread_mgr.add(thread_key, wake_thread)
             wake_thread.start()
@@ -1627,43 +1825,10 @@ class DeviceStatusPage(BasePage):
             self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
             self.show_error(f"唤醒失败: {str(e)}")
     
-    def on_single_wake_done(self, row, sn, success):
-        """单个唤醒完成"""
-        if success:
-            try:
-                env, username, password = get_account_config()
-                # 使用缓存的 DeviceQuery 对象
-                query = self.ensure_device_query(env, username, password)
-                if not query.init_error:
-                    dev_id_item = self.result_table.item(row, 4)
-                    dev_id = dev_id_item.text().strip() if dev_id_item else ""
-                    is_online = check_device_online(sn, query, dev_id=dev_id)
-                    status_text = "在线" if is_online else "离线"
-                    status_color = QColor(Qt.green) if is_online else QColor(Qt.red)
-                    
-                    status_item = self.create_status_item(status_text, status_color, self._get_row_query_item(row))
-                    self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
-                else:
-                    # 查询失败，显示未知状态
-                    status_item = self.create_status_item("未知", QColor(Qt.gray))
-                    self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
-            except Exception as e:
-                # 查询失败，显示未知状态
-                status_item = self.create_status_item("未知", QColor(Qt.gray))
-                self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
-        else:
-            # 唤醒失败，显示离线
-            status_item = self.create_status_item("离线", QColor(Qt.red), self._get_row_query_item(row))
-            self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
-        
-        # 唤醒完成后，重新统计在线离线数量并显示
-        self.update_device_status_summary()
-
     def on_batch_wake(self):
         """批量唤醒"""
         selected_devices = []
         selected_rows = self._get_supported_checked_rows("请先选择要唤醒的设备")
-        sn_to_row_map = {}  # 创建SN到行号的映射
 
         if not selected_rows:
             return
@@ -1674,14 +1839,10 @@ class DeviceStatusPage(BasePage):
             dev_id = self.result_table.item(row, 4).text()
             if sn and dev_id:
                 selected_devices.append((dev_id, sn))
-                sn_to_row_map[sn] = row  # 保存SN到行号的映射
 
         if not selected_devices:
             self.show_warning("请先选择要唤醒的设备")
             return
-        
-        # 保存映射到实例变量，供回调使用
-        self._batch_wake_sn_to_row = sn_to_row_map
         
         # 禁用按钮
         self.main_buttons.disable()
@@ -1694,9 +1855,9 @@ class DeviceStatusPage(BasePage):
             if checkbox:
                 checkbox.setEnabled(False)
         
-        # 在在线状态列显示"唤醒中..."
+        # 在状态列显示唤醒进度
         for row in selected_rows:
-            status_item = self.create_status_item("唤醒中...", t('status_pending'))
+            status_item = self.create_status_item("唤醒中", QColor(t('text_primary')))
             self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
         
         # 启动唤醒线程
@@ -1722,12 +1883,12 @@ class DeviceStatusPage(BasePage):
                 return
             
             wake_thread = WakeThread(selected_devices, query, max_workers=self.thread_count)
-            wake_thread.wake_result.connect(self.on_wake_result)
-            wake_thread.all_done.connect(lambda: self.on_wake_complete(selected_rows))
+            wake_thread.all_done.connect(self.on_wake_complete)
             wake_thread.progress.connect(lambda msg: self.show_progress(msg))
             wake_thread.error.connect(lambda msg: self.on_batch_wake_error(msg, selected_rows))
-            
-            self.thread_mgr.add("wake", wake_thread)
+
+            wake_thread.finished.connect(wake_thread.deleteLater)
+            self.thread_mgr.add(f"wake_batch_{id(wake_thread)}", wake_thread)
             wake_thread.start()
         except Exception as e:
             self.main_buttons.enable()
@@ -1743,49 +1904,7 @@ class DeviceStatusPage(BasePage):
                 self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
             self.show_error(f"初始化失败: {str(e)}")
     
-    def on_wake_result(self, device_name, success):
-        """唤醒结果"""
-        # device_name 格式为 "SN(dev_id)"，提取SN
-        # 例如: "ABC123(12345)" -> "ABC123"
-        sn = device_name.split('(')[0] if '(' in device_name else device_name
-        
-        # 使用映射查找对应的行号
-        row = None
-        if hasattr(self, '_batch_wake_sn_to_row') and sn in self._batch_wake_sn_to_row:
-            row = self._batch_wake_sn_to_row[sn]
-        
-        if row is None:
-            # 如果映射不存在（单个唤醒的情况），遍历查找
-            for r in range(self.result_table.rowCount()):
-                item = self.result_table.item(r, 3)
-                if item and item.text() == sn:
-                    row = r
-                    break
-        
-        if row is not None:
-            try:
-                env, username, password = get_account_config()
-                # 使用缓存的 DeviceQuery 对象
-                query = self.ensure_device_query(env, username, password)
-                if not query.init_error:
-                    dev_id_item = self.result_table.item(row, 4)
-                    dev_id = dev_id_item.text().strip() if dev_id_item else ""
-                    is_online = check_device_online(sn, query, dev_id=dev_id)
-                    status_text = "在线" if is_online else "离线"
-                    status_color = QColor(Qt.green) if is_online else QColor(Qt.red)
-                    
-                    status_item = self.create_status_item(status_text, status_color, self._get_row_query_item(row))
-                    self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
-                else:
-                    # 查询失败，显示未知状态
-                    status_item = self.create_status_item("未知", QColor(Qt.gray))
-                    self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
-            except Exception as e:
-                # 查询失败，显示未知状态
-                status_item = self.create_status_item("未知", QColor(Qt.gray))
-                self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
-    
-    def on_wake_complete(self, selected_rows):
+    def on_wake_complete(self):
         """唤醒完成"""
         self.main_buttons.enable()
         
@@ -1795,10 +1914,6 @@ class DeviceStatusPage(BasePage):
             checkbox = checkbox_widget.findChild(QCheckBox)
             if checkbox:
                 checkbox.setEnabled(True)
-        
-        # 清理批量唤醒的映射
-        if hasattr(self, '_batch_wake_sn_to_row'):
-            delattr(self, '_batch_wake_sn_to_row')
         
         # 唤醒完成后，重新统计在线离线数量并显示
         self.update_device_status_summary()
@@ -1820,6 +1935,7 @@ class DeviceStatusPage(BasePage):
         """批量重启"""
         # 获取所有选中的设备
         selected_devices = []
+        selected_models = []
         selected_rows = self._get_supported_checked_rows("请先选择要重启的设备")
         if not selected_rows:
             return
@@ -1827,10 +1943,12 @@ class DeviceStatusPage(BasePage):
         for row in selected_rows:
             # 列顺序：选择 | 设备名称 | 型号 | SN | ID | 密码 | 接入节点 | 版本号 | 在线状态 | 最后心跳
             device_name = self.result_table.item(row, 1).text()
+            model = self.result_table.item(row, 2).text()
             sn = self.result_table.item(row, 3).text()
             dev_id = self.result_table.item(row, 4).text()
             if sn and dev_id:
                 selected_devices.append((sn, dev_id, device_name))
+                selected_models.append((sn, model))
 
         if not selected_devices:
             self.show_warning("请先选择要重启的设备")
@@ -1843,27 +1961,19 @@ class DeviceStatusPage(BasePage):
         if device_query.init_error:
             self.show_error(device_query.init_error)
             return
+
+        for sn, model in selected_models:
+            device_query.cache_device_model(sn, model)
         
         # 显示批量重启对话框
         from query_tool.widgets import BatchRebootDialog
         dialog = BatchRebootDialog(selected_devices, device_query, self.thread_count, self)
-        if dialog.exec_():
-            # 对话框关闭后，刷新选中设备的在线状态
-            self.refresh_selected_devices_status(selected_devices)
+        dialog.exec_()
     
     def refresh_selected_devices_status(self, devices):
         """刷新选中设备的在线状态"""
         # 使用线程池并发查询状态
         from concurrent.futures import ThreadPoolExecutor, as_completed
-
-        # 预先构建当前表格的 SN -> 行号映射，避免每个结果回填时都全表扫描。
-        sn_to_row_map = {}
-        for row in range(self.result_table.rowCount()):
-            sn_item = self.result_table.item(row, 3)
-            if sn_item:
-                sn = sn_item.text().strip()
-                if sn:
-                    sn_to_row_map[sn] = row
         
         def query_status(sn, dev_id):
             try:
@@ -1883,13 +1993,28 @@ class DeviceStatusPage(BasePage):
             for future in as_completed(futures):
                 sn, is_online = future.result()
                 if is_online is not None:
-                    row = sn_to_row_map.get(sn)
+                    device_operation_events.invalidate(sn)
+                    normalized_sn = sn.strip().upper()
+                    row = next(
+                        (
+                            current_row
+                            for current_row in range(self.result_table.rowCount())
+                            if self.result_table.item(current_row, 3)
+                            and self.result_table.item(current_row, 3).text().strip().upper() == normalized_sn
+                        ),
+                        None,
+                    )
                     if row is None:
                         continue
                     status_text = "在线" if is_online else "离线"
                     status_color = QColor(Qt.green) if is_online else QColor(Qt.red)
                     status_item = self.create_status_item(status_text, status_color, self._get_row_query_item(row))
                     self.result_table.setItem(row, ONLINE_STATUS_COLUMN, status_item)
+
+        if self._has_active_filters():
+            self.update_filtered_status_summary()
+        else:
+            self.update_device_status_summary()
     
     def on_batch_upgrade(self):
         """批量升级"""
@@ -1925,6 +2050,9 @@ class DeviceStatusPage(BasePage):
         if device_query.init_error:
             self.show_error(device_query.init_error)
             return
+
+        for sn, _, _, model in selected_devices:
+            device_query.cache_device_model(sn, model)
         
         # 检查固件账号是否配置
         from query_tool.utils.config import get_firmware_account_config
@@ -1937,9 +2065,7 @@ class DeviceStatusPage(BasePage):
         # 显示批量升级对话框
         from query_tool.widgets import BatchUpgradeDialog
         dialog = BatchUpgradeDialog(selected_devices, device_query, self.thread_count, self)
-        if dialog.exec_():
-            # 对话框关闭后，刷新选中设备的在线状态
-            self.refresh_selected_devices_status([(sn, dev_id, name) for sn, dev_id, name, _ in selected_devices])
+        dialog.exec_()
 
     def on_upgrade_stress(self):
         """升级压测"""

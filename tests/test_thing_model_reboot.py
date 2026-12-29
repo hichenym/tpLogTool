@@ -1,10 +1,14 @@
 import json
 import unittest
-from unittest.mock import Mock, patch
+from types import SimpleNamespace
+from unittest.mock import ANY, Mock, patch
 
-from query_tool.utils import thing_model_api
-from query_tool.utils.device_query import DEVICE_COMMAND_PATH, DeviceQuery
-from query_tool.widgets import reboot_dialog
+from query_tool.utils import device_query as device_query_module, reboot_service, thing_model_api
+from query_tool.utils.device_query import (
+    DEVICE_COMMAND_PATH,
+    DeviceQuery,
+)
+from query_tool.widgets import batch_reboot_dialog, reboot_dialog
 from query_tool.widgets.batch_reboot_dialog import BatchRebootWorker
 
 
@@ -18,11 +22,27 @@ class ThingModelRebootTests(unittest.TestCase):
             "devSN": f"SN-{dev_id}", "feature": {"101": "37298", "102": "4530", "103": ""}[dev_id],
             "isSiotPlatform": 1,
         }})
+        self.query.get_device_header = Mock(side_effect=lambda sn: {"code": 200, "data": {
+            "devSN": sn,
+            "productName": {"SN-101": "TD53E32", "SN-102": "TD53E50"}.get(sn, ""),
+        }})
         self.query.session = Mock()
         self.model_session = Mock()
         sessions = patch.object(thing_model_api.session_manager, "get_session", return_value=self.model_session)
         self.model_transport = sessions.start()
         self.addCleanup(sessions.stop)
+        configured_models = patch.object(
+            thing_model_api, "load_supported_thing_model_models", return_value=["TD53E32"],
+        )
+        configured_models.start()
+        self.addCleanup(configured_models.stop)
+        online_check = patch.object(
+            reboot_service,
+            "ensure_device_online_for_upgrade",
+            return_value=(True, "online", "设备在线"),
+        )
+        online_check.start()
+        self.addCleanup(online_check.stop)
         for session in (self.model_session, self.query.session):
             session.post.return_value.status_code = 200
             session.post.return_value.json.return_value = {"code": 200, "success": True, "data": "msg-id"}
@@ -63,6 +83,76 @@ class ThingModelRebootTests(unittest.TestCase):
         self.assertEqual(self.model_session.post.call_count, 2)
         self.assertEqual(self.query.session.post.call_count, 2)
         self.query.get_device_info.assert_not_called()
+
+    def test_legacy_module_error_retries_reboot_with_thing_model(self):
+        self.query.session.post.return_value.json.return_value = {
+            "code": 20001, "success": False, "msg": "该产品无此模块",
+        }
+
+        with patch.object(
+            device_query_module, "register_supported_thing_model", return_value=True,
+        ) as register:
+            status, message = self.query.send_reboot_command(
+                "102", "now", return_detail=True, sn="SN-102",
+            )
+
+        self.assertEqual(("success", "重启命令已发送"), (status, message))
+        register.assert_called_once_with("TD53E50")
+        self.assert_reboot_request(self.query.session, "SN-102", "default", "now")
+        self.assert_reboot_request(self.model_session, "SN-102", "system", "now")
+        self.assertEqual(self.query.session.post.call_count, 1)
+        self.assertEqual(self.model_session.post.call_count, 1)
+
+    def test_reboot_does_not_dispatch_when_wake_fails(self):
+        with patch.object(
+            reboot_service,
+            "ensure_device_online_for_upgrade",
+            return_value=(False, "wake_failed", "设备离线，唤醒失败"),
+        ) as ensure_online:
+            result = self.query.send_reboot_command(
+                "102", "now", return_detail=True, sn="SN-102",
+            )
+
+        self.assertEqual(("wake_failed", "设备离线，唤醒失败"), result)
+        ensure_online.assert_called_once_with(
+            "102", "SN-102", self.query, self.query.host, operation_id=ANY,
+        )
+        self.query.session.post.assert_not_called()
+        self.model_session.post.assert_not_called()
+
+    def test_single_reboot_dialog_closes_after_starting_background_command(self):
+        owner = Mock()
+        dialog = Mock()
+        dialog.sn = "SN-102"
+        dialog.dev_id = "102"
+        dialog.device_query = SimpleNamespace(token="test-token")
+        dialog.radio_now.isChecked.return_value = True
+        dialog.parent.return_value = SimpleNamespace(thread_mgr=owner)
+        thread = Mock()
+
+        with patch.object(reboot_dialog, "RebootThread", return_value=thread):
+            reboot_dialog.RebootDialog.send_reboot_command(dialog)
+
+        owner.add.assert_called_once()
+        thread.start.assert_called_once_with()
+        dialog.accept.assert_called_once_with()
+
+    def test_batch_reboot_dialog_closes_after_starting_background_commands(self):
+        owner = Mock()
+        dialog = Mock()
+        dialog.devices = [("SN-102", "102", "Camera")]
+        dialog.device_query = self.query
+        dialog.thread_count = 2
+        dialog.parent_window = SimpleNamespace(thread_mgr=owner)
+        dialog.now_radio.isChecked.return_value = True
+        thread = Mock()
+
+        with patch.object(batch_reboot_dialog, "BatchRebootThread", return_value=thread):
+            batch_reboot_dialog.BatchRebootDialog.on_confirm(dialog)
+
+        owner.add.assert_called_once()
+        thread.start.assert_called_once_with()
+        dialog.accept.assert_called_once_with()
 
     def test_id_only_api_keeps_boolean_and_detailed_results(self):
         self.query.get_device_info.return_value = {"data": {"records": [{"devSN": "SN-102"}]}}

@@ -305,13 +305,14 @@ class SiotDebugConnectOptimizationTests(unittest.TestCase):
             return b""
 
         process.stdout.readline.side_effect = read_until_stopped
-        with mock.patch.object(service, "DEVICE_LOOKUP_TIMEOUT_S", 0.02), mock.patch.object(
-            worker.connect_failed, "emit"
-        ) as failed:
+        failed_messages = []
+        worker.connect_failed.connect(failed_messages.append)
+        with mock.patch.object(service, "DEVICE_LOOKUP_TIMEOUT_S", 0.02):
             worker._read_process_output(process)
         process.stop.assert_called_once_with()
         self.assertIsNone(worker._process)
-        self.assertIn("超时", failed.call_args.args[0])
+        self.assertEqual(1, len(failed_messages))
+        self.assertIn("超时", failed_messages[0])
         worker.prepare_connect()
         with mock.patch.object(service, "SessionProcess") as new_process:
             worker.connect_with_accounts("SN001", "pro", "user", "pass", "cloud", "pass")

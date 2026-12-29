@@ -8,11 +8,35 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass, field
+from threading import RLock
 from typing import Dict, List
 from .environment import normalize_environment
 
 # 注册表路径
 REGISTRY_PATH = r"Software\TPQueryTool"
+SUPPORTED_THING_MODEL_MODELS_KEY = 'supported_thing_model_models'
+SUPPORTED_THING_MODEL_DEFAULTS_VERSION_KEY = 'supported_thing_model_defaults_version'
+SUPPORTED_THING_MODEL_DEFAULTS_VERSION = '2'
+DEFAULT_SUPPORTED_THING_MODEL_MODELS = ('TD53E32', 'TD53E31', 'TA531', 'TD53E325')
+NEW_SUPPORTED_THING_MODEL_DEFAULTS = ('TD53E31', 'TA531', 'TD53E325')
+_SUPPORTED_THING_MODEL_LOCK = RLock()
+
+
+def normalize_supported_thing_model_models(models):
+    """Normalize model names for storage and exact matching."""
+    if isinstance(models, str):
+        models = [models]
+    if not isinstance(models, (list, tuple, set)):
+        return []
+
+    normalized = []
+    seen = set()
+    for model in models:
+        model = str(model or '').strip().upper()
+        if model and model not in seen:
+            normalized.append(model)
+            seen.add(model)
+    return normalized
 
 
 @dataclass
@@ -239,6 +263,102 @@ class ConfigManager:
         if not normalized_dir or not os.path.isdir(normalized_dir):
             return False
         return self._set_value('firmware_file_dialog_dir', normalized_dir)
+
+    def load_supported_thing_model_models(self):
+        """Load model names and add newly shipped defaults to existing installations once."""
+        with _SUPPORTED_THING_MODEL_LOCK:
+            stored_models = self._get_value(SUPPORTED_THING_MODEL_MODELS_KEY)
+            if stored_models is None:
+                models = list(DEFAULT_SUPPORTED_THING_MODEL_MODELS)
+                if self._set_value(
+                    SUPPORTED_THING_MODEL_MODELS_KEY,
+                    json.dumps(models, ensure_ascii=False),
+                ):
+                    self._set_value(
+                        SUPPORTED_THING_MODEL_DEFAULTS_VERSION_KEY,
+                        SUPPORTED_THING_MODEL_DEFAULTS_VERSION,
+                    )
+                return models
+
+            try:
+                decoded_models = json.loads(stored_models)
+            except (TypeError, ValueError):
+                return list(DEFAULT_SUPPORTED_THING_MODEL_MODELS)
+            if not isinstance(decoded_models, list):
+                return list(DEFAULT_SUPPORTED_THING_MODEL_MODELS)
+
+            models = normalize_supported_thing_model_models(decoded_models)
+            defaults_version = self._get_value(SUPPORTED_THING_MODEL_DEFAULTS_VERSION_KEY, '')
+            if defaults_version == SUPPORTED_THING_MODEL_DEFAULTS_VERSION:
+                return models
+
+            if models:
+                migrated_models = normalize_supported_thing_model_models(
+                    [*models, *NEW_SUPPORTED_THING_MODEL_DEFAULTS]
+                )
+                if migrated_models != models and not self._set_value(
+                    SUPPORTED_THING_MODEL_MODELS_KEY,
+                    json.dumps(migrated_models, ensure_ascii=False),
+                ):
+                    return models
+                models = migrated_models
+
+            self._set_value(
+                SUPPORTED_THING_MODEL_DEFAULTS_VERSION_KEY,
+                SUPPORTED_THING_MODEL_DEFAULTS_VERSION,
+            )
+            return models
+
+    def save_supported_thing_model_models(self, models):
+        """Save the supported model allowlist as JSON in the current user's registry."""
+        normalized_models = normalize_supported_thing_model_models(models)
+        with _SUPPORTED_THING_MODEL_LOCK:
+            if not self._set_value(
+                SUPPORTED_THING_MODEL_MODELS_KEY,
+                json.dumps(normalized_models, ensure_ascii=False),
+            ):
+                return False
+            return self._set_value(
+                SUPPORTED_THING_MODEL_DEFAULTS_VERSION_KEY,
+                SUPPORTED_THING_MODEL_DEFAULTS_VERSION,
+            )
+
+    def register_supported_thing_model(self, model):
+        """Add a model once, preserving exact model-name boundaries."""
+        normalized = normalize_supported_thing_model_models(model)
+        if not normalized:
+            return False
+
+        model_name = normalized[0]
+        with _SUPPORTED_THING_MODEL_LOCK:
+            models = self.load_supported_thing_model_models()
+            if model_name in models:
+                return True
+            if not self.save_supported_thing_model_models([*models, model_name]):
+                return False
+
+        from .thing_model_registry_events import thing_model_registry_events
+        thing_model_registry_events.changed.emit()
+        return True
+
+    def remove_supported_thing_model(self, model):
+        """Remove only the exact normalized model name from the registry list."""
+        normalized = normalize_supported_thing_model_models(model)
+        if not normalized:
+            return False
+
+        model_name = normalized[0]
+        with _SUPPORTED_THING_MODEL_LOCK:
+            models = self.load_supported_thing_model_models()
+            updated_models = [item for item in models if item != model_name]
+            if updated_models == models:
+                return True
+            if not self.save_supported_thing_model_models(updated_models):
+                return False
+
+        from .thing_model_registry_events import thing_model_registry_events
+        thing_model_registry_events.changed.emit()
+        return True
 
     def load_seetong_account_config(self, env=None) -> SeetongAccountConfig:
         """加载 Seetong 账号配置"""
@@ -592,6 +712,26 @@ def get_firmware_file_dialog_dir():
 def save_firmware_file_dialog_dir(directory):
     """保存固件文件选择框起始目录。"""
     return config_manager.save_firmware_file_dialog_dir(directory)
+
+
+def load_supported_thing_model_models():
+    """读取支持物模型的型号清单。"""
+    return config_manager.load_supported_thing_model_models()
+
+
+def save_supported_thing_model_models(models):
+    """保存支持物模型的型号清单。"""
+    return config_manager.save_supported_thing_model_models(models)
+
+
+def register_supported_thing_model(model):
+    """将型号加入注册表中的支持物模型清单，已存在时不重写。"""
+    return config_manager.register_supported_thing_model(model)
+
+
+def remove_supported_thing_model(model):
+    """从注册表中的支持物模型清单删除完整匹配的型号。"""
+    return config_manager.remove_supported_thing_model(model)
 
 
 def get_seetong_account_config(env=None):

@@ -256,7 +256,7 @@ class BatchRebootDialog(AdaptiveDialog):
         
         # 设备状态映射 {sn: is_online}
         self.device_status = {}
-        self.command_result_stats = {'success': 0, 'offline': 0, 'failed': 0}
+        self.command_result_stats = {'success': 0, 'offline': 0, 'wake_failed': 0, 'failed': 0}
         
         # 线程管理器
         self.thread_mgr = ThreadManager()
@@ -434,7 +434,7 @@ class BatchRebootDialog(AdaptiveDialog):
         offline_count = len(self.device_status) - online_count
         
         self.stats_label.setText(
-            f"{online_count} 台将重启  |  {offline_count} 台跳过"
+            f"在线 {online_count} 台  |  离线 {offline_count} 台将先唤醒"
         )
     
     def on_batch_wake(self):
@@ -514,31 +514,11 @@ class BatchRebootDialog(AdaptiveDialog):
         self.refresh_btn.setEnabled(False)
         self.confirm_btn.setEnabled(False)
         self.cancel_btn.setEnabled(False)
-        self.command_result_stats = {'success': 0, 'offline': 0, 'failed': 0}
-        
-        # 重新查询所有设备状态（后台查询，不更新界面）
-        thread = BatchStatusThread(
-            self.devices,
-            self.device_query,
-            self.thread_count
-        )
-        # 连接到后台更新方法（只更新状态字典，不更新表格）
-        thread.single_result.connect(self.on_status_result_silent)
-        thread.all_done.connect(self.on_final_query_complete)
-        thread.finished.connect(lambda: thread.deleteLater())
-        self.thread_mgr.add("final_status_query", thread)
-        thread.start()
-    
-    def on_status_result_silent(self, sn, is_online):
-        """静默更新设备状态（不更新表格显示）"""
-        self.device_status[sn] = is_online
-    
-    def on_final_query_complete(self):
-        """最终查询完成，开始重启"""
+        self.command_result_stats = {'success': 0, 'offline': 0, 'wake_failed': 0, 'failed': 0}
         # 获取重启时间
         reboot_time = "now" if self.now_radio.isChecked() else "after_five_minute"
         
-        # 启动重启线程
+        # 每台设备的重启服务会在后台重新检查在线状态并按需唤醒。
         thread = BatchRebootThread(
             [(sn, dev_id) for sn, dev_id, _ in self.devices],
             reboot_time,
@@ -548,8 +528,14 @@ class BatchRebootDialog(AdaptiveDialog):
         thread.single_result.connect(self.on_reboot_result)
         thread.all_done.connect(self.on_reboot_complete)
         thread.finished.connect(lambda: thread.deleteLater())
-        self.thread_mgr.add("batch_reboot", thread)
+        owner_thread_mgr = getattr(self.parent_window, "thread_mgr", None)
+        if owner_thread_mgr is None:
+            owner_thread_mgr = self.thread_mgr
+        thread_name = f"batch_reboot_{id(thread)}"
+        owner_thread_mgr.add(thread_name, thread)
         thread.start()
+        if owner_thread_mgr is not self.thread_mgr:
+            self.accept()
     
     def on_reboot_result(self, sn, status, message):
         """单台重启结果"""
@@ -561,25 +547,27 @@ class BatchRebootDialog(AdaptiveDialog):
         """重启完成"""
         success_count = self.command_result_stats.get('success', 0)
         offline_count = self.command_result_stats.get('offline', 0)
+        wake_failed_count = self.command_result_stats.get('wake_failed', 0)
         failed_count = self.command_result_stats.get('failed', 0)
 
         if success_count > 0:
             if self.parent_window:
                 self.parent_window.show_success(
-                    f"重启命令下发完成：成功 {success_count} 台，离线 {offline_count} 台，失败 {failed_count} 台"
+                    f"重启命令下发完成：成功 {success_count} 台，唤醒失败 {wake_failed_count} 台，"
+                    f"离线 {offline_count} 台，其他失败 {failed_count} 台"
                 )
             self.accept()
+            self.deleteLater()
             return
 
-        if offline_count > 0 and failed_count == 0:
-            if self.parent_window:
-                self.parent_window.show_error("设备离线，操作失败")
-        else:
-            if self.parent_window:
-                self.parent_window.show_error(
-                    f"重启下发失败：离线 {offline_count} 台，失败 {failed_count} 台"
-                )
+        if self.parent_window:
+            self.parent_window.show_error(
+                f"重启下发失败：唤醒失败 {wake_failed_count} 台，离线 {offline_count} 台，"
+                f"其他失败 {failed_count} 台"
+            )
         self.restore_buttons()
+        if not self.isVisible():
+            self.deleteLater()
     
     def restore_buttons(self):
         """恢复按钮状态"""

@@ -96,6 +96,37 @@ class UpdateCheckerMemoryCacheTests(unittest.TestCase):
             read_config.assert_called_once_with()
             fetch.assert_not_called()
 
+    def test_cached_session_config_is_read_without_fetching(self):
+        snapshot = {"methd": "nt", "show_model": "true"}
+        with patch.object(UpdateChecker, "_session_config", snapshot), \
+                patch.object(update_checker_module, "read_nt_update_config") as read_config:
+            cached = UpdateChecker.get_cached_session_config()
+
+        self.assertEqual(snapshot, cached)
+        self.assertIsNot(snapshot, cached)
+        read_config.assert_not_called()
+
+    def test_startup_config_snapshot_keeps_model_visibility_flag(self):
+        config = dict(self.release, show_model="true")
+        with patch.object(
+            update_checker_module,
+            "read_nt_update_config",
+            return_value=config,
+        ) as read_config:
+            startup_config = UpdateChecker.get_session_config()
+            cached_config = UpdateChecker.get_cached_session_config()
+
+        self.assertEqual("true", startup_config.get("show_model"))
+        self.assertEqual("true", cached_config.get("show_model"))
+        read_config.assert_called_once_with()
+
+    def test_empty_session_cache_returns_an_empty_snapshot_without_fetching(self):
+        with patch.object(UpdateChecker, "_session_config", None), \
+                patch.object(update_checker_module, "read_nt_update_config") as read_config:
+            self.assertEqual({}, UpdateChecker.get_cached_session_config())
+
+        read_config.assert_not_called()
+
     def test_manual_refresh_reads_current_notion_release_once(self):
         checker = UpdateChecker("3.8.9")
         old = {"methd": "nt", "version": "3.8.9", "update_strategy": "manual"}

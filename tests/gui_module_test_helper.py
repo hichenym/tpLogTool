@@ -131,6 +131,7 @@ def _install_pyqt_stubs(originals):
         red = 18
         gray = 19
         darkYellow = 20
+        QueuedConnection = 0
 
         @staticmethod
         def Orientations(_value):
@@ -193,6 +194,7 @@ def _install_pyqt_stubs(originals):
     qtcore.QMimeData = _Dummy
     qtcore.QUrl = _Dummy
     qtcore.pyqtSignal = lambda *args, **kwargs: _Signal()
+    qtcore.pyqtSlot = lambda *args, **kwargs: (lambda function: function)
 
     qtgui.QIcon = _Dummy
     qtgui.QColor = _Dummy
@@ -244,6 +246,24 @@ def _install_common_utils_stubs(originals):
         def __init__(self, *args, **kwargs):
             pass
 
+    class _SignalStub:
+        def connect(self, *_args, **_kwargs):
+            return None
+
+        def emit(self, *_args, **_kwargs):
+            return None
+
+    device_operation_events_stub = types.ModuleType("query_tool.utils.device_operation_events")
+    device_operation_events_stub.device_operation_events = types.SimpleNamespace(
+        status_changed=_SignalStub(),
+        begin=lambda *_args, **_kwargs: 1,
+        update=lambda *_args, **_kwargs: True,
+        finish=lambda *_args, **_kwargs: None,
+        is_current=lambda *_args, **_kwargs: True,
+        invalidate=lambda *_args, **_kwargs: None,
+    )
+    _swap_module("query_tool.utils.device_operation_events", device_operation_events_stub, originals)
+
     class _StyleManager:
         @staticmethod
         def apply_to_widget(*args, **kwargs):
@@ -254,6 +274,7 @@ def _install_common_utils_stubs(originals):
             return lambda *args, **kwargs: ""
 
     utils_stub = types.ModuleType("query_tool.utils")
+    utils_stub.__path__ = [str(REPO_ROOT / "query_tool" / "utils")]
     utils_stub.StyleManager = _StyleManager
     utils_stub.config_manager = _Dummy()
     utils_stub.get_account_config = lambda: ("", "", "")
@@ -274,12 +295,20 @@ def _install_common_utils_stubs(originals):
     config_stub.save_firmware_account_config = lambda *args, **kwargs: True
     config_stub.get_seetong_account_config = lambda env=None: ("", "")
     config_stub.save_seetong_account_config = lambda *args, **kwargs: True
+    config_stub.load_supported_thing_model_models = lambda: ["TD53E32"]
+    config_stub.save_supported_thing_model_models = lambda *_args, **_kwargs: True
+    config_stub.register_supported_thing_model = lambda *_args, **_kwargs: True
+    config_stub.remove_supported_thing_model = lambda *_args, **_kwargs: True
     config_stub.get_log_config = lambda: False
     _swap_module("query_tool.utils.config", config_stub, originals)
 
     device_query_stub = types.ModuleType("query_tool.utils.device_query")
     device_query_stub.DeviceQuery = _Dummy
     _swap_module("query_tool.utils.device_query", device_query_stub, originals)
+
+    registry_events_stub = types.ModuleType("query_tool.utils.thing_model_registry_events")
+    registry_events_stub.thing_model_registry_events = types.SimpleNamespace(changed=_SignalStub())
+    _swap_module("query_tool.utils.thing_model_registry_events", registry_events_stub, originals)
 
     style_manager_stub = types.ModuleType("query_tool.utils.style_manager")
     style_manager_stub.StyleManager = _StyleManager
@@ -377,7 +406,9 @@ def load_debug_page():
     if module_name in sys.modules:
         return sys.modules[module_name].DebugPage
 
-    originals = {}
+    originals = {
+        "query_tool.widgets.flow_layout": sys.modules.get("query_tool.widgets.flow_layout")
+    }
     try:
         _install_pyqt_stubs(originals)
         _install_query_tool_package_stubs(originals)
@@ -413,7 +444,9 @@ def load_custom_widgets_module():
     if module_name in sys.modules:
         return sys.modules[module_name]
 
-    originals = {}
+    originals = {
+        "query_tool.widgets.flow_layout": sys.modules.get("query_tool.widgets.flow_layout")
+    }
     try:
         _install_pyqt_stubs(originals)
         _install_query_tool_package_stubs(originals)

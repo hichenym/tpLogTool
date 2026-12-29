@@ -344,27 +344,6 @@ class RebootDialog(AdaptiveDialog):
         self.refresh_btn.setEnabled(False)
         self.confirm_btn.setEnabled(False)
         self.cancel_btn.setEnabled(False)
-        
-        # 不显示查询中提示，直接后台查询
-        # 重新查询状态
-        if self.device_query and not self.device_query.init_error:
-            thread = StatusQueryThread(self.sn, self.device_query, self.dev_id)
-            thread.finished_signal.connect(self.on_confirm_status_checked)
-            thread.finished.connect(lambda: thread.deleteLater())
-            self.thread_mgr.add("confirm_status_query", thread)
-            thread.start()
-        else:
-            if self.parent():
-                self.parent().show_error("查询状态失败，操作取消")
-            self.restore_buttons()
-    
-    def on_confirm_status_checked(self, is_online, message):
-        """确认前状态检查完成"""
-        if not is_online:
-            self.status_label.setText("● 离线")
-            self.status_label.setStyleSheet(f"color: {t('status_offline')}; font-size: 12px;")
-            if self.parent():
-                self.parent().show_warning("当前状态显示离线，继续尝试下发，最终结果以服务端返回为准")
         self.send_reboot_command()
     
     def send_reboot_command(self):
@@ -380,8 +359,15 @@ class RebootDialog(AdaptiveDialog):
             thread = RebootThread(self.sn, self.dev_id, reboot_time, self.device_query)
             thread.finished_signal.connect(self.on_reboot_finished)
             thread.finished.connect(lambda: thread.deleteLater())
-            self.thread_mgr.add("reboot", thread)
+            parent_window = self.parent()
+            owner_thread_mgr = getattr(parent_window, "thread_mgr", None)
+            if owner_thread_mgr is None:
+                owner_thread_mgr = self.thread_mgr
+            thread_name = f"reboot_{self.sn}_{id(thread)}"
+            owner_thread_mgr.add(thread_name, thread)
             thread.start()
+            if owner_thread_mgr is not self.thread_mgr:
+                self.accept()
         else:
             if self.parent():
                 self.parent().show_error("无法获取访问令牌，操作失败")
@@ -392,11 +378,14 @@ class RebootDialog(AdaptiveDialog):
         if success:
             if self.parent():
                 self.parent().show_success(f"重启命令已发送: {self.sn}")
-            self.accept()
+            if self.isVisible():
+                self.accept()
         else:
             if self.parent():
                 self.parent().show_error(f"重启失败: {message}")
             self.restore_buttons()
+        if not self.isVisible():
+            self.deleteLater()
     
     def restore_buttons(self):
         """恢复按钮状态"""

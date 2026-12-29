@@ -34,6 +34,7 @@
 	<!-- 设备操作 -->
 	<file>icons/device/werk_up.png</file>
 	<file>icons/device/werk_up_all.png</file>
+	<file>icons/device/flush.png</file>
 	<file>icons/device/reflash.png</file>
 	<file>icons/device/firmware.png</file>
 	<file>icons/device/nat.png</file>

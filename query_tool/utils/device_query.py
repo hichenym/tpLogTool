@@ -6,6 +6,7 @@ import time
 import hashlib
 import base64
 import json
+from collections import OrderedDict
 from concurrent.futures import CancelledError
 from dataclasses import dataclass
 from threading import Lock
@@ -14,7 +15,8 @@ import requests
 from urllib3.exceptions import InvalidHeader
 from urllib3.util.retry import Retry
 
-from .config import config_manager
+from .config import config_manager, register_supported_thing_model
+from .device_operation_events import device_operation_events
 from .session_manager import ConsoleRequestTimeout, console_request_lock, session_manager, wait_for_console_retry
 from .logger import logger
 from .environment import console_host, normalize_environment
@@ -23,10 +25,12 @@ from .environment import console_host, normalize_environment
 DEVICE_LIST_PATH = '/api/seetong-device/device-basic-info/list'
 DEVICE_DETAIL_PATH = '/api/seetong-device/device-basic-info/detail'
 DEVICE_COMMAND_PATH = '/api/seetong-siot-device/console/device/operate/sendCommand'
+PROTOCOL_MODULE_MISSING_MESSAGE = '协议模块不存在'
 
 
 _RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
 _RETRYABLE_REQUEST_ERRORS = (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
+_DEVICE_MODEL_CACHE_LIMIT = 4096
 
 
 @dataclass
@@ -50,6 +54,8 @@ class DeviceQuery:
         self._dev_id_by_sn = {}
         self._sn_by_dev_id = {}
         self._siot_platform_cache = {}
+        self._device_model_by_sn = OrderedDict()
+        self._device_model_lock = Lock()
         
         # 获取Session
         self.session = session_manager.get_session((self.host.lower(), 'device_query', username), max_retries=0)
@@ -105,6 +111,38 @@ class DeviceQuery:
                 dev_id=record.get('devId') or record.get('id') or record.get('deviceId'),
                 sn=record.get('devSN') or record.get('deviceSn') or record.get('sn'),
             )
+
+    def cache_device_model(self, sn, model):
+        """Cache the model already shown for a device in the device list."""
+        normalized_sn = str(sn or '').strip().upper()
+        normalized_model = str(model or '').strip()
+        if normalized_sn and normalized_model:
+            model_lock = getattr(self, '_device_model_lock', None)
+            if model_lock is None:
+                model_lock = Lock()
+                self._device_model_lock = model_lock
+            with model_lock:
+                model_cache = getattr(self, '_device_model_by_sn', None)
+                if not isinstance(model_cache, OrderedDict):
+                    model_cache = OrderedDict(model_cache if isinstance(model_cache, dict) else ())
+                    self._device_model_by_sn = model_cache
+                model_cache[normalized_sn] = normalized_model
+                model_cache.move_to_end(normalized_sn)
+                while len(model_cache) > _DEVICE_MODEL_CACHE_LIMIT:
+                    model_cache.popitem(last=False)
+
+    def get_cached_device_model(self, sn):
+        """Return a model from a device query already completed in this session."""
+        normalized_sn = str(sn or '').strip().upper()
+        model_lock = getattr(self, '_device_model_lock', None)
+        if model_lock is None:
+            return getattr(self, '_device_model_by_sn', {}).get(normalized_sn, '')
+        with model_lock:
+            model_cache = getattr(self, '_device_model_by_sn', {})
+            model = model_cache.get(normalized_sn, '')
+            if isinstance(model_cache, OrderedDict) and model:
+                model_cache.move_to_end(normalized_sn)
+            return model
 
     def _get_captcha(self):
         """获取验证码"""
@@ -262,7 +300,11 @@ class DeviceQuery:
 
     def get_device_header(self, dev_sn):
         params = {"sn": dev_sn}
-        return self._request('/api/seetong-siot-device/console/device/header', params)
+        response = self._request('/api/seetong-siot-device/console/device/header', params)
+        header_data = (response or {}).get('data') or {}
+        if isinstance(header_data, dict):
+            self.cache_device_model(dev_sn, header_data.get('productName'))
+        return response
 
     def get_device_detail(self, dev_id):
         params = {"devId": dev_id}
@@ -564,11 +606,56 @@ def _resolve_auth_context(token_or_query, host='console.seetong.com'):
     return token_or_query, host, None
 
 
-def command_dispatch_receipt(response, sent_message):
+def _is_missing_protocol_module_error(result):
+    if not isinstance(result, dict):
+        return False
+
+    messages = [result.get(key) for key in ('msg', 'message', 'error', 'reason', 'detail')]
+    data = result.get('data')
+    if isinstance(data, str):
+        messages.append(data)
+    elif isinstance(data, dict):
+        messages.extend(data.get(key) for key in ('msg', 'message', 'error', 'reason', 'detail'))
+
+    text = ' '.join(str(message) for message in messages if message).casefold()
+    chinese_module_error = '模块' in text and any(
+        phrase in text for phrase in ('不存在', '不支持', '未找到', '无法识别', '无此')
+    )
+    english_module_error = 'module' in text and any(
+        phrase in text for phrase in ('not found', 'not exist', "doesn't exist", 'unsupported', 'no such')
+    )
+    return chinese_module_error or english_module_error
+
+
+def _register_model_for_module_fallback(sn, device_query):
+    if not sn or device_query is None:
+        return
+
+    get_cached_model = getattr(device_query, 'get_cached_device_model', None)
+    if not callable(get_cached_model):
+        return
+
+    cached_model = get_cached_model(sn)
+    if not isinstance(cached_model, str) or not cached_model.strip():
+        logger.warning(f'设备 {sn} 返回协议模块不存在，但未取得设备型号，无法自动登记型号')
+        return
+    model = cached_model.strip()
+
+    try:
+        if not register_supported_thing_model(model):
+            logger.warning(f'设备 {sn} 的型号 {model} 自动登记失败')
+    except Exception as exc:
+        logger.warning(f'设备 {sn} 的型号 {model} 自动登记失败: {exc}')
+
+
+def command_dispatch_receipt(response, sent_message, *, sn=None, device_query=None):
     """返回平台 sendCommand 的下发状态、说明和回执数据。"""
     if response.status_code != 200:
         return "failed", f"HTTP {response.status_code}", None
     result = response.json()
+    if _is_missing_protocol_module_error(result):
+        _register_model_for_module_fallback(sn, device_query)
+        return "failed", PROTOCOL_MODULE_MISSING_MESSAGE, result.get('data')
     if result.get("code") == 200 and result.get("success"):
         return "success", sent_message, result.get("data")
     if result.get("code") == 20001:
@@ -576,8 +663,10 @@ def command_dispatch_receipt(response, sent_message):
     return "failed", result.get("msg", "操作失败"), None
 
 
-def command_dispatch_result(response, sent_message):
-    status, message, _ = command_dispatch_receipt(response, sent_message)
+def command_dispatch_result(response, sent_message, *, sn=None, device_query=None):
+    status, message, _ = command_dispatch_receipt(
+        response, sent_message, sn=sn, device_query=device_query,
+    )
     return status, message
 
 
@@ -791,7 +880,14 @@ def check_device_online(sn, token_or_query, host='console.seetong.com', dev_id=N
     return query_device_online_state(sn, token_or_query, host, dev_id=dev_id) is True
 
 
-def ensure_device_online_for_upgrade(dev_id, sn, token_or_query, host='console.seetong.com', max_wake_times=3):
+def ensure_device_online_for_upgrade(
+    dev_id,
+    sn,
+    token_or_query,
+    host='console.seetong.com',
+    max_wake_times=3,
+    operation_id=None,
+):
     """升级前确保设备在线。
 
     Returns:
@@ -822,24 +918,50 @@ def ensure_device_online_for_upgrade(dev_id, sn, token_or_query, host='console.s
 
     if not resolved_dev_id:
         logger.warning(f"设备 {sn} 离线且缺少 dev_id，无法执行唤醒")
+        device_operation_events.update(sn, operation_id, "唤醒失败", "failure")
         return False, 'wake_failed', '设备离线，且缺少 dev_id，无法唤醒'
 
-    if wake_device_smart(
-        resolved_dev_id,
-        sn,
-        auth_context,
-        host,
-        max_times=max_wake_times,
-    ):
+    try:
+        wake_succeeded = wake_device_smart(
+            resolved_dev_id,
+            sn,
+            auth_context,
+            host,
+            max_times=max_wake_times,
+            operation_id=operation_id,
+        )
+    except Exception as exc:
+        device_operation_events.update(sn, operation_id, "唤醒失败", "failure")
+        return False, 'wake_failed', f'设备唤醒失败: {exc}'
+
+    if wake_succeeded:
         return True, 'woken', '设备唤醒成功'
 
     return False, 'wake_failed', '设备离线，唤醒失败'
 
 
-def wake_device_smart(dev_id, sn, token_or_query, host='console.seetong.com', max_times=3):
+def wake_device_smart(
+    dev_id,
+    sn,
+    token_or_query,
+    host='console.seetong.com',
+    max_times=3,
+    operation_id=None,
+):
     """智能唤醒设备：唤醒后查询状态，在线则停止，离线则继续唤醒"""
     token, host, query = _resolve_auth_context(token_or_query, host)
-    session = session_manager.get_console_session(host, 'wake_device_smart')
+    standalone_operation = operation_id is None
+    if operation_id is None:
+        operation_id = device_operation_events.begin(sn, "唤醒中")
+    else:
+        device_operation_events.update(sn, operation_id, "唤醒中")
+    try:
+        session = session_manager.get_console_session(host, 'wake_device_smart')
+    except Exception:
+        device_operation_events.update(sn, operation_id, "唤醒失败", "failure")
+        if standalone_operation:
+            device_operation_events.complete(sn, operation_id)
+        raise
     url = f'https://{host}/api/seetong-device-media-command/siot-media/command/send'
     headers = {
         "Content-Type": "application/json",
@@ -857,8 +979,21 @@ def wake_device_smart(dev_id, sn, token_or_query, host='console.seetong.com', ma
         
         # 等待 2 秒后查询在线状态
         time.sleep(2)
-        if check_device_online(sn, query if query is not None else token, host, dev_id=dev_id):
+        try:
+            is_online = check_device_online(
+                sn, query if query is not None else token, host, dev_id=dev_id,
+            )
+        except Exception:
+            device_operation_events.update(sn, operation_id, "唤醒失败", "failure")
+            if standalone_operation:
+                device_operation_events.complete(sn, operation_id)
+            raise
+
+        if is_online:
             logger.info(f"设备 {sn} 唤醒成功")
+            device_operation_events.update(sn, operation_id, "在线", "success")
+            if standalone_operation:
+                device_operation_events.complete(sn, operation_id)
             return True  # 设备已在线，停止唤醒
         
         # 如果不是最后一次，再等 1 秒后继续
@@ -866,4 +1001,7 @@ def wake_device_smart(dev_id, sn, token_or_query, host='console.seetong.com', ma
             time.sleep(1)
     
     logger.warning(f"设备 {sn} 唤醒失败（尝试{max_times}次）")
+    device_operation_events.update(sn, operation_id, "唤醒失败", "failure")
+    if standalone_operation:
+        device_operation_events.complete(sn, operation_id)
     return False  # 多次唤醒后仍离线

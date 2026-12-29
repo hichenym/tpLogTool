@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
-from query_tool.utils import firmware_api, task_center, upgrade_service
+from query_tool.utils import firmware_api, task_center, thing_model_api, upgrade_service
 from query_tool.utils import upgrade_stress_runner as runner
 from query_tool.utils.device_query import DeviceQuery
 from query_tool.widgets.upgrade_stress_dialog import UpgradeStressDialog
@@ -21,12 +21,17 @@ class UpgradeStressRoutingTests(unittest.TestCase):
         dialog = SimpleNamespace(firmware_list=[self.first, self.second], selected_rows=[1, 0])
         self.assertEqual(UpgradeStressDialog._selected_firmwares(dialog), [self.second, self.first])
 
-    def test_single_mode_rechecks_capabilities_each_round(self):
+    def test_single_mode_rechecks_configured_model_each_round(self):
         self.query.get_device_version.return_value = "FW-A"
         self.query.get_device_detail.side_effect = [
-            {"data": {"feature": feature}} for feature in ("4530", "37298", "")
+            {"data": {"devSN": "TEST-SN"}} for _ in range(3)
+        ]
+        self.query.get_device_header.side_effect = [
+            {"code": 200, "data": {"devSN": "TEST-SN", "productName": model}}
+            for model in ("TD53E32", "TD53E50", "")
         ]
         with (
+            patch.object(thing_model_api, "load_supported_thing_model_models", return_value=["TD53E32"]),
             patch.object(upgrade_service, "ensure_device_online_for_upgrade", return_value=(True, "online", "")),
             patch.object(upgrade_service, "send_upgrade_command", return_value=("success", "")) as legacy,
             patch.object(upgrade_service, "send_thing_model_upgrade", return_value=("success", "")) as model,
@@ -36,11 +41,11 @@ class UpgradeStressRoutingTests(unittest.TestCase):
                 for cycle in (1, 2, 3)
             ]
         self.assertEqual([r["result"] for r in records], ["success", "success", "failed"])
-        self.assertIn("feature", records[-1]["message"])
+        self.assertIn("型号", records[-1]["message"])
         legacy.assert_called_once()
         model.assert_called_once_with(
             "TEST-SN", "FW-B", self.second["download_url"], self.second["file_md5"],
-            token=self.query.token, host=self.query.host, timeout=10,
+            token=self.query.token, host=self.query.host, timeout=10, device_query=self.query,
         )
 
     def test_resumed_dual_task_loads_missing_md5_once_and_sends_each_target(self):

@@ -8,13 +8,16 @@ from unittest import mock
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PyQt5.QtTest import QSignalSpy
-from PyQt5.QtCore import QProcess
+from PyQt5.QtCore import Qt, QProcess
 from PyQt5.QtWidgets import QApplication
+from PyQt5.QtGui import QColor
 
 from query_tool.pages.device_status_page import DeviceStatusPage
 from query_tool.utils.config import config_manager
 from query_tool.utils.device_query import DeviceQuery
+from query_tool.utils.device_operation_events import device_operation_events
 from query_tool.utils.workers import PhoneQueryThread, PhoneQueryWorker, QueryWorker
+import query_tool.widgets as widgets
 
 
 class DeviceQueryResultDeliveryTests(unittest.TestCase):
@@ -83,6 +86,187 @@ class DeviceQueryResultDeliveryTests(unittest.TestCase):
         self.assertEqual('SN-1', self.page.result_table.item(0, 3).text())
         self.assertEqual('node-1', self.page.result_table.item(0, 6).text())
 
+    def test_context_refresh_queries_only_the_selected_device_and_updates_its_result(self):
+        self.page.total_count = 2
+        self.page.on_query_init_success()
+        original_results = self.results('pro')
+        for row, result in enumerate(original_results):
+            self.page.on_single_result(row, result)
+        self.page.on_query_complete()
+
+        class FakeSignal:
+            def __init__(self):
+                self.callbacks = []
+
+            def connect(self, callback):
+                self.callbacks.append(callback)
+
+            def emit(self, *args):
+                for callback in self.callbacks:
+                    callback(*args)
+
+        class FakeQueryThread:
+            def __init__(self, sn_list, id_list, env, username, password, max_workers):
+                self.args = (sn_list, id_list, env, username, password, max_workers)
+                self.single_result = FakeSignal()
+                self.error = FakeSignal()
+                self.finished = FakeSignal()
+                self.started = False
+                self.deleted = False
+
+            def start(self):
+                self.started = True
+
+            def deleteLater(self):
+                self.deleted = True
+
+        page_module = sys.modules[DeviceStatusPage.__module__]
+        thread_manager = mock.Mock()
+        self.page.thread_mgr = thread_manager
+        query_threads = []
+
+        def make_query_thread(*args, **kwargs):
+            thread = FakeQueryThread(*args, **kwargs)
+            query_threads.append(thread)
+            return thread
+
+        with (
+            mock.patch.object(page_module, 'QueryThread', side_effect=make_query_thread),
+            mock.patch.object(page_module, 'get_account_config', return_value=('pro', 'user', 'password')),
+        ):
+            self.page.refresh_device_data(0)
+
+        thread = query_threads[0]
+        self.assertEqual((['SN-1'], [], 'pro', 'user', 'password', 1), thread.args)
+        self.assertTrue(thread.started)
+
+        refreshed = {
+            **original_results[0],
+            'device_name': 'Updated device',
+            'model': 'Updated model',
+            'online': 0,
+            'version': 'Updated model-2.0',
+        }
+        thread.single_result.emit(0, refreshed)
+
+        self.assertEqual('Updated device', self.page.result_table.item(0, 1).text())
+        self.assertEqual('Updated model', self.page.result_table.item(0, 2).text())
+        self.assertEqual('SN-2', self.page.result_table.item(1, 3).text())
+        self.assertEqual('node-2', self.page.result_table.item(1, 6).text())
+        self.assertEqual(0, self.page.online_count)
+        self.assertEqual(2, self.page.offline_count)
+
+        thread.finished.emit()
+        thread_manager.cleanup.assert_called_once()
+        self.assertNotIn('SN-1', self.page._refreshing_device_sns)
+        self.assertTrue(thread.deleted)
+
+    def test_single_reboot_does_not_replace_operation_status_on_dialog_return(self):
+        self.page.on_phone_query_success([self.results('pro')[0]], ['Demo'])
+        query = mock.Mock(init_error=None)
+        query.cache_device_model = mock.Mock()
+        self.page.ensure_device_query = mock.Mock(return_value=query)
+        self.page.refresh_selected_devices_status = mock.Mock()
+        dialog = mock.Mock()
+
+        with (
+            mock.patch.object(
+                sys.modules[DeviceStatusPage.__module__],
+                'get_account_config',
+                return_value=('pro', 'user', 'password'),
+            ),
+            mock.patch.object(widgets, 'RebootDialog', return_value=dialog),
+        ):
+            self.page.on_reboot_single(0)
+
+        dialog.exec_.assert_called_once_with()
+        self.page.refresh_selected_devices_status.assert_not_called()
+
+    def test_single_port_mapping_does_not_replace_operation_status_on_dialog_return(self):
+        self.page.on_phone_query_success([self.results('pro')[0]], ['Demo'])
+        query = mock.Mock(init_error=None)
+        query.cache_device_model = mock.Mock()
+        self.page.ensure_device_query = mock.Mock(return_value=query)
+        self.page.refresh_selected_devices_status = mock.Mock()
+        dialog = mock.Mock()
+
+        with (
+            mock.patch.object(
+                sys.modules[DeviceStatusPage.__module__],
+                'get_account_config',
+                return_value=('pro', 'user', 'password'),
+            ),
+            mock.patch.object(widgets, 'PortMappingDialog', return_value=dialog),
+        ):
+            self.page.on_port_mapping_single(0)
+
+        dialog.exec_.assert_called_once_with()
+        self.page.refresh_selected_devices_status.assert_not_called()
+
+    def test_operation_progress_uses_status_column_and_preserves_battery_on_success(self):
+        device = self.results('pro')[0]
+        device['battery'] = 83
+        self.page.on_phone_query_success([device], ['Demo'])
+        self.assertEqual('状态', self.page.result_table.horizontalHeaderItem(8).text())
+
+        operation_id = device_operation_events.begin('SN-1')
+        device_operation_events.update('SN-1', operation_id, '唤醒中')
+        self.app.processEvents()
+        self.assertEqual('唤醒中', self.page.result_table.item(0, 8).text())
+
+        device_operation_events.update('SN-1', operation_id, '在线', 'success')
+        self.app.processEvents()
+        self.assertEqual('在线 (83%)', self.page.result_table.item(0, 8).text())
+        self.assertEqual(
+            QColor(Qt.green),
+            self.page.result_table.item(0, 8).data(Qt.ForegroundRole),
+        )
+
+        command_operation = device_operation_events.begin('SN-1')
+        device_operation_events.update('SN-1', command_operation, '下发中')
+        device_operation_events.finish('SN-1', command_operation, 'success')
+        self.app.processEvents()
+        self.assertEqual('下发成功', self.page.result_table.item(0, 8).text())
+        self.assertEqual(
+            QColor(Qt.green),
+            self.page.result_table.item(0, 8).data(Qt.ForegroundRole),
+        )
+
+        failed_operation = device_operation_events.begin('SN-1')
+        device_operation_events.finish('SN-1', failed_operation, 'failed')
+        self.app.processEvents()
+        self.assertEqual('下发失败', self.page.result_table.item(0, 8).text())
+        self.assertEqual(
+            QColor(Qt.red),
+            self.page.result_table.item(0, 8).data(Qt.ForegroundRole),
+        )
+
+        wake_operation = device_operation_events.begin('SN-1', '唤醒中')
+        device_operation_events.finish('SN-1', wake_operation, 'wake_failed')
+        self.app.processEvents()
+        self.assertEqual('唤醒失败', self.page.result_table.item(0, 8).text())
+
+        offline_operation = device_operation_events.begin('SN-1')
+        device_operation_events.finish('SN-1', offline_operation, 'offline')
+        self.app.processEvents()
+        self.assertEqual('设备离线', self.page.result_table.item(0, 8).text())
+
+    def test_newer_device_operation_ignores_late_status_from_older_operation(self):
+        device = self.results('pro')[0]
+        self.page.on_phone_query_success([device], ['Demo'])
+        older_operation = device_operation_events.begin('SN-1')
+        newer_operation = device_operation_events.begin('SN-1')
+
+        self.assertFalse(
+            device_operation_events.update('SN-1', older_operation, '下发失败', 'failure')
+        )
+        self.assertTrue(
+            device_operation_events.update('SN-1', newer_operation, '下发中')
+        )
+        self.app.processEvents()
+
+        self.assertEqual('下发中', self.page.result_table.item(0, 8).text())
+
     def test_filtered_row_displays_access_node_and_adjacent_columns(self):
         self.page.on_phone_query_success(self.results('pro'), ['Demo'])
         self.page.sn_filter_input.setText('SN-2')
@@ -92,7 +276,7 @@ class DeviceQueryResultDeliveryTests(unittest.TestCase):
         self.assertEqual(10, table.columnCount())
         self.assertEqual('SN-2', table.item(0, 3).text())
         self.assertEqual(
-            ['接入节点', '版本号', '在线状态', '最后心跳'],
+            ['接入节点', '版本号', '状态', '最后心跳'],
             [table.horizontalHeaderItem(column).text() for column in range(6, 10)],
         )
         self.assertEqual(

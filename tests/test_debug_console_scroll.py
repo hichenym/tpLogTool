@@ -288,7 +288,7 @@ class DebugConsoleScrollTests(unittest.TestCase):
             _pending_console_commands=["pwd"],
             _flush_pending_output=lambda: sequence.append(("flush", "output")),
             _flush_pending_stream_logs=lambda: sequence.append(("flush", "stream")),
-            _submit_command=lambda command, source: sequence.append(("submit", command, source)),
+            _submit_command=lambda command, source, **_kwargs: sequence.append(("submit", command, source)),
         )
 
         DebugPage.on_command_finished(page)

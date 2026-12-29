@@ -70,20 +70,36 @@ jobs:
 
           Write-Host "Updated version.py to V$version ($buildDate)"
 
-      - name: Check optional NT SN configuration
+      - name: Validate embedded NT SN configuration
         shell: pwsh
         env:
           NT_TOKEN: ${{ secrets.NT_TOKEN }}
           NT_DBID: ${{ secrets.NT_DBID }}
+          NT_CFID: ${{ secrets.NT_CFID }}
         run: |
-          $hasToken = -not [string]::IsNullOrWhiteSpace($env:NT_TOKEN)
-          $hasDataSourceId = -not [string]::IsNullOrWhiteSpace($env:NT_DBID)
-          if ($hasToken -ne $hasDataSourceId) {
-              Write-Warning "Configure both NT_TOKEN and NT_DBID."
+          if ([string]::IsNullOrWhiteSpace($env:NT_TOKEN)) {
+              throw "GitHub Actions secret NT_TOKEN is required."
           }
-          if ($hasDataSourceId -and -not [guid]::TryParse($env:NT_DBID, [ref]([guid]::Empty))) {
-              Write-Warning "NT_DBID must be a UUID."
+          if ($env:NT_TOKEN -match '\s') {
+              throw "NT_TOKEN must not contain whitespace."
           }
+          foreach ($name in @('NT_DBID', 'NT_CFID')) {
+              $value = [Environment]::GetEnvironmentVariable($name)
+              $parsed = [guid]::Empty
+              if (-not [guid]::TryParse($value, [ref]$parsed)) {
+                  throw "$name must be configured as a UUID GitHub Actions secret."
+              }
+          }
+
+      - name: Inject NT secrets into application source
+        shell: pwsh
+        env:
+          NT_TOKEN: ${{ secrets.NT_TOKEN }}
+          NT_DBID: ${{ secrets.NT_DBID }}
+          NT_CFID: ${{ secrets.NT_CFID }}
+        run: |
+          python scripts/inject_nt_secrets.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build with Nuitka
         shell: pwsh

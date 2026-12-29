@@ -156,6 +156,10 @@ def _process_single_device(task_name: str, cycle_index: int, mode: str, device_q
     if target_firmware is None:
         return _build_record(task_name, cycle_index, device, current_version, None, "failed", select_error)
 
+    device_model = str(device.get("model", "") or "").strip()
+    if device_model:
+        device_query.cache_device_model(str(device.get("sn", "")), device_model)
+
     status, message = dispatch_firmware_upgrade(
         str(device.get("sn", "")),
         str(device.get("dev_id", "")),
