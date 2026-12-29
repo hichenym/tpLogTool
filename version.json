@@ -1,18 +1,15 @@
 {
-  "version": "3.9.7",
+  "version": "3.9.9",
   "build_date": "20261229",
-  "download_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.7/TPQueryTool.exe",
-  "file_size_mb": 141.12,
-  "file_size_bytes": 147977216,
-  "file_hash": "45b22b2c486ee532ef0a00babcb7a14821df6339032172eb9c141736c8f3a61b",
+  "download_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.9/TPQueryTool.exe",
+  "file_size_mb": 141.13,
+  "file_size_bytes": 147981824,
+  "file_hash": "38a470f26e0cbaaef9afec94b056bec188d39317eb9a0f9a60df5fb13d2f1b12",
   "hash_algorithm": "sha256",
-  "checksum_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.7/TPQueryTool.exe.sha256",
-  "release_notes_url": "https://github.com/hichenym/tpLogTool/releases/tag/v3.9.7",
+  "checksum_url": "https://github.com/hichenym/tpLogTool/releases/download/v3.9.9/TPQueryTool.exe.sha256",
+  "release_notes_url": "https://github.com/hichenym/tpLogTool/releases/tag/v3.9.9",
   "update_strategy": "auto",
   "show_change": false,
-  "changelog": [
-    "配置物模型的型号下发接口走对应协议",
-    "操作每台设备时增加对应的状态展示"
-  ],
+  "changelog": "修复环境切换时程序崩溃问题",
   "analytics": null
 }
