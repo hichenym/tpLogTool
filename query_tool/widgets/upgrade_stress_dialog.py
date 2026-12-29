@@ -57,6 +57,7 @@ class UpgradeStressDialog(AdaptiveDialog):
         self.total_pages = 1
         self.total_count = 0
         self.query_thread = None
+        self._firmware_query_threads = []
 
         models = sorted({device[3] for device in devices if len(device) > 3})
         self.device_model = models[0] if len(models) == 1 else ""
@@ -413,10 +414,26 @@ class UpgradeStressDialog(AdaptiveDialog):
             per_page=100,
         )
         self.query_thread = thread
+        self._firmware_query_threads.append(thread)
         thread.finished_signal.connect(self.on_firmware_query_finished)
         thread.error_signal.connect(self.on_firmware_query_error)
+        thread.finished.connect(self._on_firmware_query_thread_finished)
         thread.finished.connect(thread.deleteLater)
         thread.start()
+
+    def _on_firmware_query_thread_finished(self):
+        finished_thread = self.sender()
+        self._firmware_query_threads = [
+            thread for thread in self._firmware_query_threads
+            if thread is not finished_thread
+        ]
+        self.query_thread = (
+            self._firmware_query_threads[-1]
+            if self._firmware_query_threads
+            else None
+        )
+        if not self.isVisible() and not self._firmware_query_threads:
+            self.deleteLater()
 
     def on_firmware_query_finished(self, firmware_list, total_count, total_pages):
         self.query_btn.setEnabled(True)
@@ -624,9 +641,19 @@ class UpgradeStressDialog(AdaptiveDialog):
                 self.parent_window.refresh_running_task_indicator()
 
         self.accept()
+        self.deleteLater()
 
     def closeEvent(self, event):
-        if self.query_thread and self.query_thread.isRunning():
-            self.query_thread.quit()
-            self.query_thread.wait(1000)
+        running_threads = []
+        for thread in self._firmware_query_threads:
+            try:
+                if thread.isRunning():
+                    running_threads.append(thread)
+            except RuntimeError:
+                # A completed query thread may already have been deleted by Qt.
+                continue
+        self._firmware_query_threads = running_threads
+        self.query_thread = running_threads[-1] if running_threads else None
         super().closeEvent(event)
+        if not running_threads:
+            self.deleteLater()

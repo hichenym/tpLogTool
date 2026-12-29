@@ -8,7 +8,7 @@ from unittest import mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt5.QtCore import Qt, QPoint
+from PyQt5.QtCore import QThread, Qt, QPoint
 from PyQt5.QtTest import QSignalSpy, QTest
 from PyQt5.QtWidgets import QApplication, QDialog, QPushButton
 
@@ -338,6 +338,21 @@ class PlatformRoutingTests(unittest.TestCase):
         self.assertEqual('pro', manager.get_active_environment())
         self.assertEqual('pro', widget.environment())
         widget.close()
+
+    def test_dialog_tracks_all_firmware_queries_during_environment_switch(self):
+        from query_tool import main
+
+        active_earlier_query = mock.Mock(spec=QThread)
+        active_earlier_query.isRunning.return_value = True
+        completed_later_query = mock.Mock(spec=QThread)
+        completed_later_query.isRunning.return_value = False
+        dialog = types.SimpleNamespace(
+            thread_mgr=None,
+            _firmware_query_threads=[active_earlier_query, completed_later_query],
+            query_thread=completed_later_query,
+        )
+
+        self.assertTrue(main.MainWindow._has_active_dialog_tasks(dialog))
 
     def test_canceled_export_blocks_switch_until_request_exits(self):
         from query_tool import main

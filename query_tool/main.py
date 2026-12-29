@@ -480,6 +480,12 @@ class MainWindow(QMainWindow):
         manager = getattr(dialog, 'thread_mgr', None)
         if manager and manager.has_running_threads():
             return True
+        for query_thread in getattr(dialog, '_firmware_query_threads', ()):
+            try:
+                if query_thread.isRunning():
+                    return True
+            except RuntimeError:
+                continue
         try:
             thread = getattr(dialog, 'query_thread', None)
             return isinstance(thread, QThread) and thread.isRunning()

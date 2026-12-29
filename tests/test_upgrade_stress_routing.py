@@ -4,6 +4,10 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+from PyQt5.QtCore import QThread
+from PyQt5.QtGui import QCloseEvent
+from PyQt5.QtWidgets import QApplication
+
 from query_tool.utils import firmware_api, task_center, thing_model_api, upgrade_service
 from query_tool.utils import upgrade_stress_runner as runner
 from query_tool.utils.device_query import DeviceQuery
@@ -11,11 +15,59 @@ from query_tool.widgets.upgrade_stress_dialog import UpgradeStressDialog
 
 
 class UpgradeStressRoutingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def setUp(self):
         self.query = Mock(spec=DeviceQuery, host="console.example.test", token="test-token", init_error=None)
         self.first = {"id": "A", "identifier": "FW-A", "download_url": "http://example.test/a.bin", "file_md5": "a" * 32}
         self.second = {"id": "B", "identifier": "FW-B", "download_url": "http://example.test/b.bin", "file_md5": "b" * 32}
         self.device = {"sn": "TEST-SN", "dev_id": "101"}
+
+    def test_finished_firmware_query_thread_is_cleared(self):
+        class FinishedThread(QThread):
+            def run(self):
+                return
+
+        dialog = UpgradeStressDialog(
+            [("SN-1", "1", "Device 1", "MODEL-A"), ("SN-2", "2", "Device 2", "MODEL-B")],
+            thread_count=1,
+        )
+        dialog.show()
+        self.app.processEvents()
+
+        thread = FinishedThread()
+        dialog.query_thread = thread
+        dialog._firmware_query_threads.append(thread)
+        thread.finished.connect(dialog._on_firmware_query_thread_finished)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+        self.assertTrue(thread.wait(1000))
+        self.app.processEvents()
+
+        self.assertIsNone(dialog.query_thread)
+        self.assertEqual(dialog._firmware_query_threads, [])
+        dialog.close()
+
+    def test_close_event_tolerates_a_deleted_firmware_query_thread(self):
+        dialog = UpgradeStressDialog(
+            [("SN-1", "1", "Device 1", "MODEL-A"), ("SN-2", "2", "Device 2", "MODEL-B")],
+            thread_count=1,
+        )
+        deleted_thread = Mock()
+        deleted_thread.isRunning.side_effect = RuntimeError(
+            "wrapped C/C++ object of type FirmwareQueryThread has been deleted"
+        )
+        dialog.query_thread = deleted_thread
+        dialog._firmware_query_threads.append(deleted_thread)
+        event = QCloseEvent()
+
+        UpgradeStressDialog.closeEvent(dialog, event)
+
+        self.assertTrue(event.isAccepted())
+        self.assertIsNone(dialog.query_thread)
+        self.app.processEvents()
 
     def test_dialog_keeps_checksum_with_each_selected_firmware(self):
         dialog = SimpleNamespace(firmware_list=[self.first, self.second], selected_rows=[1, 0])
